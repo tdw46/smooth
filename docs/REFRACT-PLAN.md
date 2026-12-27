@@ -1,0 +1,137 @@
+# Smooth UI · Windows that move together
+
+**Smooth desktop roadmap** · Baseline Smooth 0.6.0
+
+Smooth owns desktop controls. Rustyfiles remains the file manager. Preserve the current sign-in shell, native Windows shortcuts, Explorer recovery, existing pins, app close controls and file associations.
+
+## 1. Window management
+
+Drag windows directly. Settings → Bar → Window management contains the switches.
+
+| Gesture | Result |
+| --- | --- |
+| Drag a title bar | Wait for maximized windows to restore. Check the Windows caption hit and move loop before taking over. Spring toward 78% of the dimensions, subject to minimum size, keeping the grip under the pointer. Resize borders remain native. |
+| Reach the left or right edge, a corner or top center | Spring open a tinted glass half, quarter or fill. Tolerate up to 32 DIP across the seam. Release to land with an 8 DIP gap. A free drop restores the pre-snap dimensions even after consecutive snaps. |
+| Hold Shift before starting | Keep Windows behavior. Shift during Smooth movement suppresses the target. Esc cancels. |
+| Drag an app preview | Use the same seven zones. Maximized and minimized previews can restore into a zone. Return to the bar to cancel. |
+| Enable automatic tiling | Arrange eligible windows immediately and after membership changes. Keep order stable on focus changes. Disabling leaves existing placements alone. |
+
+### Implementation
+
+- [x] **A · Direct snapping.** [Title drags](../crates/shell/src/arrange.rs) and preview drops share the [glide controller](../crates/shell/src/glide.rs) and [seven zones](../crates/core/src/layout.rs).
+- [x] **B · Solve groups.** The [layout solver](../crates/core/src/arrange.rs) partitions each Smooth display for up to nine restored, resizable windows. Prefer Main + stack for three on landscape screens. Try other layouts when minimum sizes prevent a fit.
+- [x] **C · Automatic tiling.** Off by default. Use window notifications and the existing periodic display check. Skip busy displays and defer during moves. Avoid layout feedback from the compositor's own position changes.
+- [ ] **D · Additional states.** Exercise custom title bars, mixed DPI and monitor disconnection. Explore explicit restore-to-tile for maximized apps during automatic placement. Preserve manual movement and Windows fallback.
+- [ ] **E · Extend motion.** Explore workspace recall, icon-origin launch, minimize, restore and closing visuals where the app supports them.
+
+**Verification.** Run `cargo +1.98.1 test --locked --profile fast -p smooth-shell native_open_close_and_drag -- --ignored --nocapture` for two cross-process fixtures. Run the same command with `real_window_glides_to_a_zone` for compositor and placement checks, including maximized and minimized preview destinations. Render `--render settings-bar` with optional `tiling` for the switches. Test title bar input separately on a temporary foreground window. Never move personal windows during verification.
+
+### Motion contract
+
+| Situation | Initial choice | Why |
+| --- | --- | --- |
+| Released preview, tile, swap, restore layout | `Motion::follow()` · ω 22, ζ 0.82 at Normal | Already used for things finding their place. Apply to position, with restrained travel near screen edges. |
+| Expanding controls | `Motion::panel()` · 15, 0.78 | Keep Smooth’s familiar opening gesture. |
+| Shrink, dismiss or reduce a tile size | `Motion::retreat()` · 19, 1.0 | Land cleanly without bouncing through a neighbor or violating minimum size. |
+| New target during motion | `Animated::go` on the existing tracks | Carry current position and velocity forward. Rebase on measured bounds if the app has diverged. |
+| Calm, speed, or animations off | Existing Calm and Relaxed / Normal / Snappy preferences, plus an Off override | Honor Windows reduced motion immediately. Commit once without intermediate frames. |
+
+Use desktop pixels for native placement and monitor-relative DIPs for user settings. Animate shared tile boundaries once and round the result once. Allocate residual pixels deterministically. Clamp outer edges, sizes and overshoot. Swapping paths may cross briefly. Final tiles must neither overlap nor leave accidental seams.
+
+### Where it belongs in this fork
+
+| Existing owner | Planned change |
+| --- | --- |
+| [Shell input](../crates/shell/src/input.rs) and [overlay](../crates/shell/src/overlay.rs) | Preview drops use the glide controller for eligible windows and direct placement for fallback. Keep the original drag cancellation and hands-off policy. Activate once only for explicit foreground drops. Group arrangements preserve focus. |
+| [Motion](../crates/motion/src/lib.rs) and [core layout](../crates/core/src/layout.rs) | Reuse the analytical springs and the existing landing constraints. Add a pure arrangement module for eligibility inputs, slots, gaps, swaps, stable ordering and undo. Keep Windows handles outside the solver. |
+| [Window platform](../crates/platform/src/wins.rs) | Extend `Landing` so drops and calculated rectangles share the visible-frame versus invisible-border conversion. Separate intermediate movement from final placement. Keep the existing DPI correction and show-state handling out of the frame loop. |
+| [Shell loop](../crates/shell/src/app.rs) and [thumbnails](../crates/compose/src/thumbs.rs) | Own active transitions, redraw requests and cleanup in the shell. Use compositor visuals for glass and previews. Never treat a thumbnail as the moved window. |
+| [Config](../crates/core/src/config.rs), [keys](../crates/platform/src/keys.rs), [settings](../crates/shell/src/views/settings.rs) and [translations](../crates/core/src/pl.txt) | Add opt-in controls, per-app exclusions, remapping, Restore layout and Off. Preserve old configs and AltGr input. Expose actions to keyboard, screen reader and Polish users. |
+
+### Native movement experiment
+
+Smooth’s compositor moves its own visuals. A live [DWM thumbnail](https://learn.microsoft.com/en-us/windows/win32/dwm/thumbnail-ovw) shows another window’s content. Its hit area and actual placement still belong to that app. Test the following narrow exception to the compositor rule in [DESIGN.md](DESIGN.md) before expanding it.
+
+1. Read the current visible frame, normal placement, show state, monitor work area and DPI. Exclude Smooth, shell surfaces, cloaked or off-desktop windows, owned dialogs, tools, fullscreen games, minimized windows, elevated or unresponsive apps. Leave fixed-size windows out of tiling. Check window identity against process and creation time before applying or restoring.
+2. Sample with a monotonic clock on active frames only. Use a bounded, latest-target-only queue. For plain translation, try [SetWindowPos](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos) with no activation, no Z-order changes and no resizing. Do not block the shell on a foreign message loop. Limit pending requests per window and drop stale frames. The existing 50 ms foreground movement notification throttle is unsuitable as a frame clock.
+3. Compare live resizing against a spring-animated outline followed by one real resize. Keep the latter for expensive redraws, lost frames or incompatible apps. Avoid duplicate images, hiding windows, process injection and OS-wide animation changes. A fallback preview must be identified as such in test results.
+4. Cancel on native move/size start, user override, destroyed handle, display change or ignored requests. Distinguish self-generated movement events from user intent. Recheck the final visible frame and allow one bounded correction, never an endless fight with the app. Release drag timers and thumbnails on exit.
+5. Maintain a small, expiring undo record for the current session, without titles or document paths. Offer recovery after an interrupted batch only for a verified match. Never auto-restore over subsequent user changes. Disabling the feature releases its keys immediately and leaves normal Windows movement usable.
+
+### Release checks for window management
+
+- [ ] **Geometry.** Test 0, 1, 2, 3, 4 and 9 windows, unequal minimum sizes, odd pixel widths, negative monitor origins, portrait and ultrawide screens, 100–200% scaling, top and bottom bars, auto-hide and reserved work areas. Subtract the bar only if the work area does not already reserve it.
+- [ ] **Motion.** Test reversal at multiple timestamps, missed frames, speed changes, zero animation, exact final placement and no extra work after settling. Target ≤1 physical pixel of final visible-edge error for cooperative windows. Record actual results and explicit exceptions.
+- [ ] **Real Windows.** Use task-owned test windows first. Test sequentially with a simple editor, browser, rustyfiles and a heavy redraw app. Check native Snap, Win+arrows, Alt+Tab, independent windows from one app, focus, typing, manual interruption, an app closing during a swap and a monitor disconnect. Never tile the user’s whole live session during QA.
+- [ ] **Performance.** Compare idle CPU before and after. Record frame intervals, outstanding requests and settle time for one and four windows at the available refresh rates. Aim for one placement at most per display frame per window, no accumulating requests and zero idle animation ticks. Mark untested hardware explicitly.
+- [ ] **Delivery.** Run `cargo +1.98.1 fmt --all -- --check`, `cargo +1.98.1 clippy --workspace --all-targets` and `cargo +1.98.1 test --workspace`. Start with `smooth-motion` and `smooth-core` tests. Use an isolated `SMOOTH_HOME` and `--try` for non-invasive panel tests. It takes no hotkeys, so verify actual bindings in a separate controlled normal run. Render light, dark and Polish views, then compare the installed executable to the tested artifact.
+- [ ] **Recovery.** Test disabling mid-animation and forced termination of a disposable instance. Verify the existing taskbar recovery path independently. Keep the prior fork executable and config for rollback. `smooth --restore` recovers the native taskbar. Turning off tiling leaves current positions intact. Preserve the sign-in shell.
+
+## 2. Workspaces and app transitions
+
+- [ ] [Mission Control and native desktop synchronization](NATIVE-DESKTOP-OVERVIEW.md) — prototype read-only enumeration before taking Win+Tab.
+
+Each milestone starts on its own branch from current upstream. Keep independent changes separate. Target a dependency branch for stacked reviews and document the base. Merge tested changes into the evaluation main branch.
+
+| Work | Future branches in review order |
+| --- | --- |
+| Window state and motion | feature/window-states, feature/app-transitions |
+| Workspaces | feature/saved-spaces, feature/session-resume |
+| Switcher refinements | feature/switcher-search |
+| 3A–3E | feature/bar-panels, feature/search-calculator, feature/music-volume, feature/clock-activity, feature/notification-codes |
+| 4A–4B | feature/notes, feature/calendar |
+| 5A–5D | feature/calls, feature/phone, feature/mail, feature/message-detection |
+| 6A–6D | feature/context-menus, feature/appearance, feature/cursors, feature/setup |
+
+Build these on the same placement coordinator. A workspace is a named set of windows and launch targets. It does not replace Windows virtual desktops.
+
+| Milestone | Scope | Acceptance |
+| --- | --- | --- |
+| Saved spaces | Capture selected apps, explicitly chosen web pages and folders, display-relative geometry, primary slot, optional quiet mode and a name. Offer a picker and nine assignable slots. | A Create space can put Blender on the left and two browser windows on the right. Reopening it reuses eligible instances and reports ambiguous or missing targets. |
+| Resume previous session | Save a rolling local snapshot before shutdown. Offer restore or dismiss on next sign-in and a separate recall command. Launch sequentially, wait for each window with a timeout, then place it. | Decline opens nothing. Missing display, app or page leaves a useful partial result. Never promise recovery of unsaved documents. Do not store raw command lines or infer private browsing URLs. |
+| Reversible app motion | Anchor launch and restore to the real icon on the right display. Reverse direction if the user changes their mind. For minimize or close, animate only where the native state and app response allow. | No double animation, blocked clicks or phantom frame. A save prompt cancels the closing visual. Never terminate a process to finish an animation. |
+| Switcher | Retain the existing live previews, search, number keys, Delete and × semantics. Offer six styles including carousel, ribbon, list and spatial map. Try the existing grid and a compact stack for the remaining two. | All six share one selection model and accessible navigation. Hand Alt+Tab back to Windows on demand. Only four styles are named publicly. |
+
+**Shortcut policy.** Refract uses Win+Alt+0 for resume and Win+Alt+1–9 for spaces. [Windows assigns these combinations to Jump Lists](https://support.microsoft.com/en-us/accessibility/windows/keyboard-shortcuts-in-windows). Preserve them by default. Offer configurable alternatives, test [hotkey registration](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) and show conflicts. Include a per-panel F1 shortcut sheet and editable actions for notes, clock, calendar, reminders and calculator. Keep a menu route for every action.
+
+## 3. Remaining desktop features
+
+The first column gives the proposed delivery order. **Keep** means exercise existing behavior before adding anything. **Extend** identifies an existing Smooth surface to improve. **Add** describes a proposed capability. These are planned outcomes, not claims of installed parity.
+
+| Area | Starting point and work | Completion check |
+| --- | --- | --- |
+| 3A · Bar, Start and notifications | **Keep** the islands, expanding pill, Start, reorder gestures, top/bottom position, auto-hide, fullscreen behavior and local recovery. **Extend** with a single Features page to toggle each module and restore Windows defaults. | Reordering moves neighbors smoothly across displays. No duplicate banners or stranded hidden taskbar after a crash, Windows update or exit. |
+| 3B · Search and calculator | **Extend** app, file, settings and math search. Copy a result with Enter. Add keypad and keyboard entry, reusable tape and clear history. | Percentages, errors and repeat calculations work offline. Results can be reused without losing focus. |
+| 3C · Music and volume | **Extend** the live waveform, artwork, seeking, playback and session mixer. Scroll over a playing app for its own volume. Offer synchronized lyrics via opt-in LRCLIB lookup. | Two players stay independent. Ambiguous sessions show a picker. Lyrics off sends nothing. |
+| 3D · Clock and activity | **Keep** timer-to-pill and focus mode. **Add** alarms and a download ring for supported browsers, Steam and torrent clients. Show progress, size, speed and ETA where supplied. | Timer remains active when closed. Document sleep limits. Test pause, resume, unknown totals and completion. Mark unsupported sources instead of guessing from network traffic. |
+| 3E · Codes and notifications | **Extend** the login-code pill with optional automatic copying, expiry and an explicit copy action. Preserve the existing notification list and dismissal behavior. | Default to manual copy. Keep codes out of logs, saved clipboard history and phone forwarding. Only clear an unchanged clipboard entry. |
+| 4A · Notes | **Add** local notebooks with headings, checkboxes, autosave and cross-notebook search. Keep one readable text file per note, distinct from the notifications tab. | Notes reopen outside Smooth. Rename, external edits, recovery and search work offline. |
+| 4B · Calendar and reminders | **Extend** the existing month, tasks and natural-language input with a day timeline, free intervals, reminders, bills, subscriptions and recurrence. | Confirm parsed time before saving. Exercise time changes and missed reminders. Keep data local. No background wake guarantee or implied Google/Outlook sync. |
+| 5A · Calls | **Extend** microphone activity and audio controls into a call pill. Show mute, deafen, microphone/headphone selection, return and hang up only for supported integrations such as Discord. | A session volume change never masquerades as call mute. Hide unsupported controls. Test disconnect and device changes. |
+| 5B · Phone | **Add** optional paired Android support over KDE Connect on the LAN. Include notifications, replies, canned replies, read/dismiss, bidirectional files, pictures, explicit clipboard sharing, ring device, caller display and silencing. | Check capabilities per device and app, including SMS, WhatsApp, Telegram and Instagram. No automatic pairing, iPhone promise, VoIP forwarding or PC answering of phone calls. |
+| 5C · Mail | **Add** optional direct inbox access with provider sign-in for Gmail and supported IMAP accounts including iCloud and Yahoo. Store credentials in Windows Credential Manager. | Test sign-in, inbox, revoked access, offline and account removal. No credentials in config or logs. Verify each provider separately before listing support. |
+| 5D · iMessage | **Add** a standalone Windows client, independently installable and usable with or without Smooth. Smooth can discover it as a messaging provider alongside other apps. | Verify notification grouping, opening the client and optional conversation actions. Turning either app off leaves the other usable. See [the client plan](#standalone-imessage-client). |
+| 6A · Menus | **Extend** Smooth and rustyfiles context menus with spring opening and closing for desktop, file and folder actions. Preserve native verbs, third-party commands, keyboard invocation and a route to the original menu. | Check menu stacking above the bar, submenus, mixed DPI and Escape. Keep Explorer’s own menu where no supported integration exists. |
+| 6B · Appearance | **Extend** Look with live, reversible per-panel and global styling, eight accents, transparency, background image and a gallery of original presets. Keep the current Smooth look as default. | Preview on the live panel, apply locally or everywhere, then reset. Check contrast, reduced transparency and matching rustyfiles accents. |
+| 6C · Cursor set | **Add** an optional original family covering 17 pointer roles. Start inside Smooth. Evaluate system-wide replacement only with reliable restoration. | Prove the exact previous custom scheme survives normal exit, crash and reboot before offering system-wide use. |
+| 6D · Updates and setup | **Keep** local install, optional startup and recovery. Plan an optional fork-owned update channel, gallery refresh, offline use, help, feedback and uninstall with keep-data choice. | Verify provenance, stage updates for a later launch, support rollback and opt-out. Keep upstream auto-update off so it cannot overwrite this fork. No silent shell restart. |
+
+### Standalone iMessage client
+
+**Product boundary.** Keep the client in a sibling repository with its own executable, installer, updates, settings, account state and uninstall path. Smooth should build and run when the client has never been installed. The client should work with the stock Windows desktop. This is independent of the Android pairing feature in 5B.
+
+**Starting points.** Plan a local fork of [WinMessages](https://github.com/riftaway7-code/winmessages) for its Tauri, React and Rust desktop UI. Preserve the [MIT notice](https://github.com/riftaway7-code/winmessages/blob/main/LICENSE) and review vendored dependencies separately. Upstream documents activation failures and Mac hardware impersonation. Keep the UI independent of that backend. Require a verified, authorized messaging connection before calling the client functional. Use [ehmo/imsg](https://github.com/ehmo/imsg) as a reference for attachments, incoming events and delivery feedback. It lists macOS and Linux and has a [custom MITNC license](https://github.com/ehmo/imsg/blob/main/LICENSE). Evaluate Windows support and reuse terms separately before adopting any code.
+
+1. **Standalone experience.** Start with synthetic conversations, compose and drafts, unread badges, attachments, delivery states and reconnect errors. Match Smooth’s visual style without linking its shell. Keep credentials, contacts, history and delivery logic inside the client. Validate live messaging separately from UI and discovery.
+2. **Detect without launching.** Use Smooth’s [installed app inventory](../crates/platform/src/apps.rs) and [notification sender IDs](../crates/platform/src/notify.rs). Give the installed client a stable Windows AppUserModelID. Verify the actual ID in a packaged test, since the [Tauri identifier](https://github.com/riftaway7-code/winmessages/blob/main/app/src-tauri/tauri.conf.json) alone is insufficient evidence. Distinguish installed, connected and unavailable. Never infer a connection from the window title or a toast.
+3. **Open first, actions later.** Initially group standard Windows notifications by sender and offer Open app. When identity is missing, fall back to ordinary notifications. Open a thread only with a client-issued opaque reference. Dismissing a toast must not mark the conversation read.
+4. **Optional messaging features.** Reuse one versioned local provider interface for iMessage and other apps. With explicit opt-in and verified peer identity, let the client advertise unread count, open thread, mark read and reply independently. Hide unsupported actions. Show the intended thread and require an explicit Send. Keep message text and recipient details out of launch arguments, logs and persistent Smooth state. Default to private previews.
+
+**Acceptance.** Test stock Windows with only the client, Smooth alone, and both together in either startup order. With synthetic notifications verify one alert per message, denied notification access, a misleading app name, offline behavior, stale thread IDs, reconnect, upgrade and uninstall. Verify an unavailable provider cannot send or silently queue a reply. Use synthetic screenshots for review. Record real account and delivery results separately.
+
+## 4. Scope and evidence
+
+- The [Refract product page and FAQ](https://refract.refract-engine.workers.dev/), [Help](https://refract.refract-engine.workers.dev/help.html) and [Privacy](https://refract.refract-engine.workers.dev/privacy.html) describe the reference behavior. The public page describes both seven designs and 61 panel designs. Treat those as an unresolved count. Design the gallery to accommodate 61 entries and verify the inventory before claiming parity.
+- Refract is closed source. Implement the behavior independently with Smooth’s own code and visual language. Purchase flows, licensing, device fingerprints, vendor accounts and sales infrastructure are outside this personal fork. No Refract installation or account is required.
+- Use [Smooth’s local build guide](../README.md), [architecture](DESIGN.md) and [contribution checks](../CONTRIBUTING.md) as the baseline. Preserve native Rust, event-driven idle behavior, opt-in network features and existing recovery. Benchmark memory, CPU, notification latency and fullscreen impact locally. Vendor figures are not measurements of this fork.
+- Track progress here. For each installed iteration record the commit, checks, observed limitations, rollback path and screenshot delivery.
