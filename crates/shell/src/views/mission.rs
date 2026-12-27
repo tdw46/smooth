@@ -15,6 +15,7 @@ pub fn example(wins: &[smooth_platform::wins::Win]) -> Snapshot {
     ];
     Snapshot {
         current: 1,
+        apps: Default::default(),
         desktops: vec![(1, "Studio".into()), (2, "Design".into()), (3, "Development".into())],
         frames: wins.iter().enumerate().map(|(i, w)| (w.hwnd, frames[i % frames.len()], 1)).chain([(0, frames[1], 2), (0, frames[0], 3), (0, frames[4], 3)]).collect(),
     }
@@ -31,7 +32,7 @@ fn desktop_strip(ui: &mut Ui, mut row: Rect) {
     let capacity = (((row.w - 110.) / 154.).floor() as usize).max(1);
     let visible = count.min(capacity);
     let first = model.offset.min(count - visible);
-    let pitch = ((row.w - 100.) / visible as f32).clamp(48., 192.);
+    let pitch = ((row.w - 100.) / visible as f32).clamp(48., 214.);
     let h = (pitch * 0.52).min(row.h - 36.);
     row = row.center(pitch * visible as f32 + 54., h + 36.);
     if first > 0 {
@@ -43,17 +44,36 @@ fn desktop_strip(ui: &mut Ui, mut row: Rect) {
         let selected = id == data.current;
         let title = data.label(i);
         let r = rect(row.x + (i - first) as f32 * pitch + 6., row.y, pitch - 12., h);
-        let hue = [0x8465d1, 0xe0718b, 0x287da9, 0x299880][i % 4];
-        let color = smooth_core::color::rgb(hue).mix(c.accent, 0.23);
-        ui.p.fill_gradient(r, 12., &[(0., color.alpha(0.86)), (1., color.mix(smooth_core::color::rgb(0x141829), 0.7))], false);
-        let a = r.inset(8., 7.);
+        let white = smooth_core::color::rgb(0xffffff);
+        let ink = smooth_core::color::rgb(0x080a12);
+        ui.p.fill(r.inset(-1., -1.), 12., white.alpha(0.28));
+        if let Some(b) = model.walls.get(&(id, 0)).or_else(|| model.walls.get(&(0, ui.ctx.monitor))).or(st.wallpaper.as_ref()) {
+            ui.p.image(b, r, 11., 1.);
+        } else {
+            ui.p.fill_gradient(r, 11., &[(0., c.accent), (1., ink)], false);
+        }
+        let a = r.inset(7., 6.);
+        let a = rect(a.x, a.y, a.w, (a.h - 19.).max(1.));
         let k = (a.w / (extent.2 - extent.0)).min(a.h / (extent.3 - extent.1));
         let bounds = a.center((extent.2 - extent.0) * k, (extent.3 - extent.1) * k);
-        for (_, f, _) in data.frames.iter().filter(|(_, _, desk)| *desk == id).rev().take(25) {
+        let mut icons = Vec::new();
+        for (source, f, _) in data.frames.iter().filter(|(_, _, desk)| *desk == id).take(20) {
             let tile = rect(bounds.x + (f.x - extent.0) * k, bounds.y + (f.y - extent.1) * k, f.w * k, f.h * k);
-            if tile.w > 3. && tile.h > 3. {
-                ui.p.fill(tile, 2., color.mix(c.text, 0.42).alpha(0.94));
-                ui.p.stroke(tile, 2., 0.7, c.text.alpha(0.45));
+            if *source != 0 && tile.w >= 5. && tile.h >= 5. {
+                ui.out.thumbs.push((*source, tile));
+            }
+            if let Some(key) = st.owner.get(source).or_else(|| data.apps.get(source)) {
+                if !key.is_empty() && !icons.contains(&key) {
+                    icons.push(key);
+                }
+            }
+        }
+        icons.truncate(((r.w - 16.) / 19.).max(0.) as usize);
+        if !icons.is_empty() {
+            let tray = rect(r.x, r.bottom() - 24., r.w, 22.).center(icons.len() as f32 * 19. + 8., 21.);
+            ui.p.fill(tray, 8., ink.alpha(0.60));
+            for (idx, key) in icons.iter().enumerate() {
+                ui.picture(&IconRef::App((*key).clone()), rect(tray.x + 5. + idx as f32 * 19., tray.y + 2., 17., 17.));
             }
         }
         if selected {
@@ -87,25 +107,31 @@ fn desktop_strip(ui: &mut Ui, mut row: Rect) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut area = ui.p.area().inset(20., 16.);
-    let row = area.cut_top((area.h * 0.22).clamp(82., 142.));
+    let shade = smooth_core::color::rgb(if c.text.r > 0.5 { 0x090b16 } else { 0xf8f9ff });
+    ui.p.fill_gradient(ui.p.area(), 0., &[(0., shade.alpha(0.48)), (0.16, shade.alpha(0.31)), (0.23, shade.alpha(0.04)), (1., shade.alpha(0.07))], false);
+    let row = area.cut_top((area.h * 0.178).clamp(82., 162.));
     desktop_strip(ui, row);
     let data = &st.mission.data;
     area.cut_top(18.);
     if st.mission.error {
         ui.center("Windows could not apply that change", area.cut_top(24.), 13., 500, c.text);
     }
-    let frames: Vec<_> = st.wins.iter().map(|w| data.frames.iter().find(|f| f.0 == w.hwnd).map_or(rect(0., 0., 960., 640.), |f| f.1)).collect();
+    let local: Vec<_> = st.wins.iter().filter(|w| w.monitor == ui.ctx.monitor || (w.monitor == 0 && ui.ctx.monitor == st.monitor)).collect();
+    let frames: Vec<_> = local.iter().map(|w| data.frames.iter().find(|f| f.0 == w.hwnd).map_or(rect(0., 0., 960., 640.), |f| f.1)).collect();
     if frames.is_empty() {
-        ui.empty(area, g::WINDOW, "No windows", "");
         return;
     }
-    let slots = overview_targets(&frames, area.inset(4., 14.), 34.);
-    for (w, slot) in st.wins.iter().zip(slots) {
-        let head = 25f32.min(slot.h * 0.26);
-        let width = slot.w * (slot.h - head) / slot.h;
-        let r = rect(slot.cx() - width / 2., slot.y, width, slot.h - head);
-        ui.p.fill(r, 10., c.card);
-        ui.p.stroke(r, 10., 1., c.dim.alpha(0.18));
+    let slots = overview_targets(&frames, area.inset(10., 16.), 38.);
+    for ((w, slot), f) in local.iter().zip(slots).zip(&frames) {
+        let head = 29f32.min(slot.h * 0.26);
+        let k = ((slot.h - head) / f.h).min(slot.w / f.w);
+        let r = slot.center(f.w * k, f.h * k).offset(0., -head * 0.5);
+        let ink = smooth_core::color::rgb(0x080913);
+        for i in 1..=7 {
+            let d = i as f32 * 1.7;
+            ui.p.fill(r.inset(-d, -d).offset(0., 3.), 9. + d, ink.alpha(0.027));
+        }
+        ui.p.stroke(r.inset(-0.5, -0.5), 10., 1., smooth_core::color::rgb(0xffffff).alpha(0.32));
         let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
         let app = IconRef::App(id);
         if r.w > 42. && r.h > 42. {
@@ -114,10 +140,13 @@ pub fn draw(ui: &mut Ui) {
         if r.w > 4. && r.h > 4. {
             ui.out.thumbs.push((w.hwnd, r));
         }
-        if head >= 17. && slot.w > 38. {
-            let mut title = rect(slot.x, r.bottom() + 2., slot.w, head - 2.);
-            ui.picture(&app, title.cut_left(24.).center(16., 16.));
-            ui.text(&w.title, title, 12., 500, c.text);
+        if head >= 17. && r.w > 48. {
+            let width = (42. + w.title.chars().count() as f32 * 6.75).clamp(60., 310.).min(r.w);
+            let mut title = rect(r.cx() - width / 2., r.bottom() + 5., width, head - 3.);
+            ui.p.fill(title, title.h / 2., ink.alpha(0.68));
+            title = title.inset(6., 0.);
+            ui.picture(&app, title.cut_left(22.).center(16., 16.));
+            ui.text(&w.title, title, 12., 500, smooth_core::color::rgb(0xffffff));
         }
         ui.spot(slot, &w.title, 10., Act::MissionWindow(w.hwnd, w.pid));
     }

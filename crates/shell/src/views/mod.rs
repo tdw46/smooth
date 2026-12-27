@@ -182,7 +182,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
-        What::Overview => ((ctx.w - 40.).max(1.), (ctx.h - 108.).max(1.)),
+        What::Overview => (ctx.w, ctx.h),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
@@ -208,6 +208,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
+        What::Overview => 0.,
         What::Menu(_) => 18.0,
         What::Carried(_) | What::Snap(_) => 15.0,
         What::Tip(..) => 11.0,

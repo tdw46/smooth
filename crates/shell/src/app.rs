@@ -37,6 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    DesktopFlight,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -605,6 +606,7 @@ impl App {
                 self.dirty |= topic::PILL | topic::NOTES;
             }
             Tick::Paste => self.go_on_pasting(),
+            Tick::DesktopFlight => self.fly_desktop(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
             Tick::Windows => {

@@ -142,16 +142,8 @@ impl App {
                     wins::activate(h);
                 }
             }
-            Act::Desktop(id) => {
-                self.close(false);
-                if id != self.st.mission.data.current {
-                    self.request_desktop(crate::desktops::Request::Switch(id));
-                }
-            }
-            Act::CreateDesktop => {
-                self.close(false);
-                self.request_desktop(crate::desktops::Request::Create);
-            }
+            Act::Desktop(id) => self.visit_desktop(id, false),
+            Act::CreateDesktop => self.visit_desktop(0, false),
             Act::NameDesktop(id) => self.name_desktop(id),
             Act::ScrollDesktops(delta) => {
                 self.st.mission.offset = self.st.mission.offset.saturating_add_signed(delta).min(self.st.mission.data.desktops.len().saturating_sub(1));

@@ -156,6 +156,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "mission" => {
             st.mission.data = crate::views::mission::example(&st.wins);
+            if let Some(b) = &st.wallpaper {
+                let mut p = Pixels { w: b.w, h: b.h, bgra: b.bgra.clone() };
+                st.mission.walls.insert((1, 0), b.clone());
+                crate::desktops::frost_top(&mut p);
+                st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
+            }
             What::Overview
         }
         "switcher" => What::Switcher,
@@ -443,8 +449,20 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some(r) = out.caret {
             p.fill(r, 0.8, st.pal.accent);
         }
-        for (_, r) in &out.thumbs {
-            p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
+        for (h, r) in &out.thumbs {
+            if *w == What::Overview {
+                let tint = if *h % 2 == 0 { rgb(0x342647) } else { rgb(0x223954) };
+                let small = r.h < 110.;
+                let radius = if small { 3. } else { 9. };
+                p.fill_gradient(*r, radius, &[(0., tint), (1., rgb(0x10131f))], false);
+                if !small {
+                    if let Some(b) = st.owner.get(h).and_then(|k| st.icon(k)) {
+                        p.image_fit(&b, r.center(56., 56.), 1.);
+                    }
+                }
+            } else {
+                p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
+            }
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
@@ -470,6 +488,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
         Some(What::Snap(_)) => (1440.0, 810.0),
+        Some(What::Overview) => (ctx.w, ctx.h),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -501,6 +520,9 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     glass(p, st, r, &what);
                     view(p, st, ctx, &what, r);
                 }
+            }
+            Some(What::Overview) => {
+                view(p, st, ctx, &What::Overview, p.area());
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);

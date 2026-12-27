@@ -421,6 +421,22 @@ impl Glass {
         scale(&self.root, Some(start), 1.0, Some(spring), Duration::ZERO)
     }
 
+    pub fn borderless(&self) -> Result<()> {
+        self.backdrop.SetIsVisible(false)?;
+        self.tint.SetIsVisible(false)?;
+        self.shadow.SetIsVisible(false)?;
+        self.rim.SetIsVisible(false)
+    }
+
+    pub fn dissolve(&self, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        fade(&self.root, None, 0., time, Duration::ZERO)
+    }
+
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();

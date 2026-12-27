@@ -8,6 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::Lens;
 use smooth_compose::play::{Away, Carrier, Held, Touch};
+use smooth_compose::{glass::fade, thumbs::Travel};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_compose::{Glass, Shape};
 use smooth_core::config::{Edge, Island};
@@ -149,6 +150,12 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
+    panorama: ContainerVisual,
+    horizon: Option<(Rc<Bitmap>, Layer)>,
+    old_walls: Vec<(Layer, Instant)>,
+    started: Option<Instant>,
+    transit: Option<crate::desktops::Transfer>,
+    returning: Option<Instant>,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
@@ -204,6 +211,8 @@ impl Overlay {
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
+        let panorama = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&panorama)?;
         root.Children()?.InsertAtTop(&panels)?;
         let tip_host = win::tooltip_host(show, m.x, m.y, m.w, m.h)?;
         let tip_target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(tip_host), false)? };
@@ -227,6 +236,12 @@ impl Overlay {
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
+            panorama,
+            horizon: None,
+            old_walls: vec![],
+            started: None,
+            transit: None,
+            returning: None,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
@@ -344,7 +359,27 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (mut panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let overview = shown.panel.as_ref().is_some_and(|p| p.what == What::Overview);
+        if overview {
+            panel = shown.panel.clone();
+        }
+        let was_overview = self.sheet.as_ref().is_some_and(|s| s.what == What::Overview);
+        let start = overview && !was_overview;
+        let end = !overview && was_overview;
+        if (overview || panel.is_some()) && self.returning.take().is_some() {
+            self.thumbs.clear();
+        }
+        if overview {
+            self.backdrop(st, motion)?;
+        }
+        if start {
+            self.started = Some(Instant::now());
+        }
+        if (start || end) && panel.is_some() && self.sheet.is_some() {
+            let s = self.sheet.take().unwrap();
+            self.panels.Children()?.Remove(&s.glass.root)?;
+        }
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
@@ -435,6 +470,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Overview => rect(0., 0., cx.ctx.w, cx.ctx.h),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -443,7 +479,7 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let opening = panel.as_ref().is_some_and(|p| p.what == What::Overview) && !self.sheet.as_ref().is_some_and(|s| s.what == What::Overview);
+
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -474,8 +510,10 @@ impl Overlay {
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let center = (at.0 * self.scale, at.1 * self.scale);
-                    if let Some(spring) = motion.overview().filter(|_| p.what == What::Overview) {
-                        s.glass.spring_in(center, 0.965, spring, motion.content_out())?;
+                    if p.what == What::Overview {
+                        s.glass.borderless()?;
+                        s.glass.show()?;
+                        fade(&s.glass.root, Some(0.), 1., motion.content_in(), Duration::ZERO)?;
                     } else if let Some(spring) = motion.switcher().filter(|_| p.what == What::Switcher) {
                         let start = 0.80;
                         let _ = self.thumbs.spring_in(center, start, spring);
@@ -490,34 +528,120 @@ impl Overlay {
                     if matches!(s.what, What::Switcher | What::Overview) {
                         self.thumbs.reset_scale();
                     }
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    if s.what == What::Overview {
+                        s.glass.dissolve(motion.content_out())?;
+                    } else {
+                        s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
             }
         }
         self.drag_surface(st, motion, shown.cargo.as_ref(), shown.destination, dirty)?;
-        if opening {
-            self.thumbs_at = None;
-            self.thumbs_for.clear();
+        if start {
             self.thumbs.reset_scale();
-            let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9. * self.scale);
-            if let Some(spring) = motion.overview() {
-                let origins: Vec<_> = st
-                    .mission
-                    .data
-                    .frames
-                    .iter()
-                    .filter(|(h, _, _)| st.wins.iter().any(|w| w.hwnd == *h && !w.minimized && w.monitor == self.m.id))
-                    .map(|(h, r, _)| (*h, r.offset(-(self.m.x as f32), -(self.m.y as f32))))
-                    .collect();
-                let _ = self.thumbs.spread(&origins, spring);
-            }
-        } else if self.cargo.is_none() {
+        }
+        if overview || end {
+            self.overview(st, motion, start, end, panel.is_some())?;
+        } else if self.cargo.is_none() && self.returning.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
+        Ok(())
+    }
+
+    fn backdrop(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let Some(wall) = st.mission.walls.get(&(0, self.m.id)).or(st.wallpaper.as_ref()) else { return Ok(()) };
+        if self.horizon.as_ref().is_some_and(|(b, l)| Rc::ptr_eq(b, wall) && !l.stale()) {
+            return Ok(());
+        }
+        let layer = self.gfx.layer()?;
+        layer.paint(wall.w as f32, wall.h as f32, 1., |p| p.image(wall, p.area(), 0., 1.))?;
+        layer.stretch()?;
+        layer.visual.SetSize(windows_numerics::Vector2 { X: self.m.w as f32, Y: self.m.h as f32 })?;
+        let time = if self.horizon.is_some() { motion.overview().map_or(Duration::ZERO, |s| s.period() * 5) } else { motion.content_out() };
+        self.panorama.Children()?.InsertAtTop(&layer.visual)?;
+        fade(&layer.visual, Some(0.), 1., time, Duration::ZERO)?;
+        if let Some((_, old)) = self.horizon.replace((wall.clone(), layer)) {
+            self.old_walls.push((old, Instant::now() + time));
+        }
+        Ok(())
+    }
+
+    fn overview(&mut self, st: &State, motion: Motion, start: bool, end: bool, another: bool) -> Result<()> {
+        self.thumbs_at = None;
+        self.thumbs_for.clear();
+        let now = Instant::now();
+        let origins: Vec<_> = st
+            .wins
+            .iter()
+            .filter(|w| !w.minimized && w.monitor == self.m.id)
+            .filter_map(|w| st.mission.data.frames.iter().find(|(h, _, _)| *h == w.hwnd).map(|(h, r, _)| (*h, r.offset(-(self.m.x as f32), -(self.m.y as f32)))))
+            .collect();
+        let spring = motion.overview();
+        let progress = match (self.started, spring) {
+            (Some(t), Some(s)) => s.sample(0., 0., 1., now.saturating_duration_since(t).as_secs_f32()).0,
+            _ => 1.,
+        };
+        if end {
+            self.started = None;
+            let transit = self.transit.take();
+            let mut duration = Duration::ZERO;
+            if let Some(s) = spring.filter(|_| !another) {
+                let way = if let Some(f) = transit {
+                    self.thumbs.clear();
+                    self.thumbs.show(&origins, 8. * self.scale);
+                    Travel::Arrive(f.direction * self.m.w as f32 * 0.18)
+                } else {
+                    Travel::Return(progress)
+                };
+                if self.thumbs.travel(&origins, s, way).unwrap_or_default() > 0 || transit.is_some() {
+                    duration = s.period() * 6;
+                    self.returning = Some(now + duration);
+                }
+            }
+            if let Some((_, layer)) = self.horizon.take() {
+                let tail = motion.content_out().min(duration);
+                fade(&layer.visual, None, 0., tail, duration - tail)?;
+                self.old_walls.push((layer, now + duration));
+            }
+            if self.returning.is_none() {
+                self.thumbs.clear();
+                self.pictures(motion);
+            }
+            return Ok(());
+        }
+        if let Some(f) = st.mission.flight {
+            if self.transit.is_none() {
+                if let Some(sheet) = &self.sheet {
+                    fade(&sheet.glass.root, None, 0., if f.direct { Duration::ZERO } else { motion.content_out() }, Duration::ZERO)?;
+                }
+                if f.direct {
+                    self.thumbs.clear();
+                    self.thumbs.show(&origins, 8. * self.scale);
+                }
+                if let Some(s) = spring {
+                    let x = f.direction * self.m.w as f32 * 0.18;
+                    let _ = self.thumbs.travel(&origins, s, Travel::Depart(x, if f.direct { 1. } else { progress }));
+                }
+                self.transit = Some(f);
+            }
+            return Ok(());
+        }
+        let recover = self.transit.take().is_some();
+        if recover {
+            self.thumbs.clear();
+            if let Some(sheet) = &self.sheet {
+                fade(&sheet.glass.root, None, 1., motion.content_in(), Duration::ZERO)?;
+            }
+        }
+        let list = self.wanted_pictures();
+        self.thumbs.show(&list, 9. * self.scale);
+        if let Some(s) = spring.filter(|_| start || recover) {
+            self.started = Some(Instant::now());
+            let _ = self.thumbs.travel(&origins, s, Travel::Open);
+        }
         Ok(())
     }
 
@@ -1029,6 +1153,18 @@ impl Overlay {
             }
         }
         let mut tip_finished = false;
+        if self.returning.is_some_and(|t| now >= t) {
+            self.thumbs.clear();
+            self.returning = None;
+        }
+        soon(self.returning);
+        self.old_walls.retain(|(layer, t)| {
+            if now >= *t {
+                let _ = self.panorama.Children().and_then(|v| v.Remove(&layer.visual));
+            }
+            now < *t
+        });
+        soon(self.old_walls.iter().map(|v| v.1).min());
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
@@ -1211,11 +1347,36 @@ mod tests {
         overlay.restyle(&st, motion, false, None).unwrap();
         overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
         let sheet = overlay.sheet.as_ref().unwrap();
-        assert_eq!(sheet.page.out.thumbs.len(), 1);
+        assert_eq!(sheet.rect, rect(0., 0., overlay.ctx.w, overlay.ctx.h));
+        assert_eq!(views::radius(&sheet.what, sheet.rect.h), 0.);
+        assert!(sheet.page.out.thumbs.iter().any(|p| p.0 == h));
         assert_eq!(sheet.page.out.spots.iter().filter(|s| matches!(s.act, Act::NameDesktop(_))).count(), 3);
-        assert_eq!(overlay.thumbs.spread(&[(h, rect(180., 80., 640., 420.))], motion.overview().unwrap()).unwrap(), 1);
+        assert_eq!(overlay.thumbs.travel(&[(h, rect(180., 80., 640., 420.))], motion.overview().unwrap(), Travel::Open).unwrap(), 1);
         overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
         assert!(overlay.sheet.is_none());
+        assert!(overlay.returning.is_some());
+        overlay.tick(Instant::now() + Duration::from_secs(2));
+        assert!(overlay.returning.is_none() && overlay.old_walls.is_empty());
+        st.mission.walls.insert((0, m.id), Bitmap::new(1, 1, vec![120, 75, 15, 255]));
+        overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+        let travel = |way| overlay.thumbs.travel(&[(h, rect(180., 80., 640., 420.))], motion.overview().unwrap(), way).unwrap();
+        assert!(travel(Travel::Depart(200., 1.)) > 0);
+        assert!(travel(Travel::Arrive(200.)) > 0);
+        st.mission.flight = Some(crate::desktops::Transfer { from: 1, to: 2, direction: 1., sent: true, direct: false });
+        overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+        st.mission.data.current = 2;
+        st.mission.walls.insert((0, m.id), Bitmap::new(1, 1, vec![10, 90, 140, 255]));
+        overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+        assert!(overlay.horizon.is_some() && overlay.old_walls.len() == 1);
+        st.mission.flight = None;
+        overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+        assert!(overlay.returning.is_some() && overlay.horizon.is_none());
+        overlay.tick(Instant::now() + Duration::from_secs(2));
+        assert!(overlay.returning.is_none() && overlay.old_walls.is_empty());
+        let still = Motion { reduced: true, ..motion };
+        overlay.refresh(&st, still, &shown, u32::MAX).unwrap();
+        overlay.refresh(&st, still, &Shown::default(), u32::MAX).unwrap();
+        assert!(overlay.returning.is_none());
         win::destroy(h);
     }
     #[test]
