@@ -240,6 +240,15 @@ impl<'a, 'p> Ui<'a, 'p> {
         });
         self.out.spots.last_mut().unwrap()
     }
+    pub fn task_button(&mut self, r: Rect, name: &str, act: Act) {
+        use smooth_core::i18n::tr;
+        let close = matches!(act, Act::CloseWindow(_));
+        let label = format!("{} {}", tr(if close { "Close" } else { "End task" }), name);
+        let r = r.center(22.0, 22.0);
+        self.p.circle(r.cx(), r.cy(), 9.0, self.c.track);
+        self.p.icon(g::CLOSE, r, 10.5, self.c.text);
+        self.spot(r, &label, 11.0, act).tip = Some(label.clone());
+    }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
         self.spot(r, label, r.h / 2.0, act)

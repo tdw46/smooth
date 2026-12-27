@@ -362,6 +362,19 @@ pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i3
         SetWindowRgn(hwnd(input), Some(all), false);
     }
 }
+pub fn tooltip_host(owner: isize, x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let host = CreateWindowExW(style, CLASS, w!(""), WS_POPUP, x, y, w, h, Some(hwnd(owner)), None, Some(GetModuleHandleW(None)?.into()), None)?;
+        SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA).inspect_err(|_| destroy(id(host)))?;
+        use windows::Win32::Graphics::Dwm::*;
+        let on = BOOL(1);
+        for attr in [DWMWA_USE_HOSTBACKDROPBRUSH, DWMWA_EXCLUDED_FROM_PEEK] {
+            let _ = DwmSetWindowAttribute(host, attr, &on as *const _ as _, 4);
+        }
+        Ok(id(host))
+    }
+}
 pub fn visible(h: isize, on: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });

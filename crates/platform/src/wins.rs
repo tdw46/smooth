@@ -356,7 +356,24 @@ pub fn is_shell(pid: u32) -> bool {
 }
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
-    !is_shell(pid) && end(pid)
+    pid != std::process::id() && !is_shell(pid) && end(pid)
+}
+pub fn end_sample(pid: u32, started: u64) -> bool {
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    if started == 0 || pid <= 4 || pid == std::process::id() || is_shell(pid) {
+        return false;
+    }
+    unsafe {
+        let (mut session, mut current) = (0, 0);
+        if ProcessIdToSessionId(pid, &mut session).is_err() || ProcessIdToSessionId(std::process::id(), &mut current).is_err() || session == 0 || session != current {
+            return false;
+        }
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid) else { return false };
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        let ok = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok() && crate::stats::ft(a) == started && TerminateProcess(p, 1).is_ok();
+        let _ = CloseHandle(p);
+        ok
+    }
 }
 pub fn end(pid: u32) -> bool {
     unsafe {

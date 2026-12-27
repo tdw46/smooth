@@ -140,6 +140,9 @@ pub struct Overlay {
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
+    tip_host: isize,
+    _tip_target: DesktopWindowTarget,
+    labels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
@@ -198,6 +201,10 @@ impl Overlay {
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
+        let tip_host = win::tooltip_host(show, m.x, m.y, m.w, m.h)?;
+        let tip_target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(tip_host), false)? };
+        let labels = c.CreateContainerVisual()?;
+        tip_target.SetRoot(&labels)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
@@ -209,6 +216,9 @@ impl Overlay {
             _target: target,
             bars,
             panels,
+            tip_host,
+            _tip_target: tip_target,
+            labels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
@@ -413,7 +423,7 @@ impl Overlay {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Tip(..) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
                 w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
@@ -424,6 +434,9 @@ impl Overlay {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
+                    if let What::Tip(_, task) = p.what {
+                        s.glass.show_shadow(!task)?;
+                    }
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
@@ -431,7 +444,14 @@ impl Overlay {
                 (None, Some(p)) => {
                     let r = rect_of(&p);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
-                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    if let What::Tip(_, task) = p.what {
+                        s.glass.show_shadow(!task)?;
+                        self.labels.Children()?.InsertAtTop(&s.glass.root)?;
+                        win::visible(self.tip_host, true);
+                        win::raise(self.tip_host);
+                    } else {
+                        self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    }
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
@@ -885,6 +905,7 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
+        let mut tip_finished = false;
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
@@ -893,11 +914,18 @@ impl Overlay {
             if !keep {
                 let _ = match c {
                     Some(c) => self.bars.Children().and_then(|k| k.Remove(&c.visual)),
+                    None if matches!(s.what, What::Tip(..)) => {
+                        tip_finished = true;
+                        self.labels.Children().and_then(|k| k.Remove(&s.glass.root))
+                    }
                     None => self.panels.Children().and_then(|k| k.Remove(&s.glass.root)),
                 };
             }
             keep
         });
+        if tip_finished && self.tip.is_none() && !self.leaving.iter().any(|(s, _)| matches!(s.what, What::Tip(..))) {
+            win::visible(self.tip_host, false);
+        }
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
             self.thumbs_for.clear();
@@ -936,6 +964,7 @@ impl Drop for Overlay {
         self.strip = None;
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
+        win::destroy(self.tip_host);
         win::destroy(self.input);
         win::destroy(self.show);
     }

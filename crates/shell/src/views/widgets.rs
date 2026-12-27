@@ -188,6 +188,10 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
+        let x = r.cut_right(32.0);
+        if p.can_end() {
+            ui.task_button(x, &st.app_name(&p.exe), Act::EndSample(p.exe.clone(), p.members.clone()));
+        }
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
         ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }
@@ -446,6 +450,10 @@ fn screen(ui: &mut Ui, mut a: Rect) {
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(id.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
+        let x = r.cut_right(32.0);
+        if !id.is_empty() && !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && st.owner.values().any(|owner| owner == &id) {
+            ui.task_button(x, &st.app_name(&id), Act::EndTask(id.clone()));
+        }
         ui.right(&span(s), r.cut_right(74.0), 12.5, 600, c.text);
         ui.text(&st.app_name(&id), r, 13.0, 400, c.text);
     }
