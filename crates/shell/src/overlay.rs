@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::Lens;
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{
-    glass::{crossfade, fade},
+    glass::{fade, Crossfade},
     thumbs::Travel,
 };
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
@@ -157,6 +157,7 @@ pub struct Overlay {
     panorama: ContainerVisual,
     horizon: Option<(Rc<Bitmap>, Layer)>,
     old_walls: Vec<(Layer, Instant)>,
+    blends: Vec<Crossfade>,
     started: Option<Instant>,
     transit: Option<crate::desktops::Transfer>,
     returning: Option<Instant>,
@@ -244,6 +245,7 @@ impl Overlay {
             panorama,
             horizon: None,
             old_walls: vec![],
+            blends: vec![],
             started: None,
             transit: None,
             returning: None,
@@ -380,7 +382,8 @@ impl Overlay {
                 for (layer, _) in self.old_walls.drain(..) {
                     self.panorama.Children()?.Remove(&layer.visual)?;
                 }
-                fade(&self.panorama, None, 1., Duration::ZERO, Duration::ZERO)?;
+                self.blends.clear();
+                self.panorama.SetOpacity(1.)?;
             }
             self.backdrop(st, motion)?;
         }
@@ -594,9 +597,10 @@ impl Overlay {
             motion.content_out()
         };
         self.panorama.Children()?.InsertAtTop(&layer.visual)?;
-        crossfade(&layer.visual, 0., 1., time, Duration::ZERO)?;
+        let start = Instant::now();
+        self.blends.push(Crossfade::start(&layer.visual, true, start, start + time)?);
         if let Some((_, old)) = self.horizon.replace((wall.clone(), layer)) {
-            self.old_walls.push((old, Instant::now() + time));
+            self.old_walls.push((old, start + time));
         }
         Ok(())
     }
@@ -641,7 +645,7 @@ impl Overlay {
                     let remaining = self.old_walls.iter().map(|(_, t)| t.saturating_duration_since(handoff)).max().unwrap_or_default();
                     duration = duration.max(remaining + tail);
                 }
-                crossfade(&self.panorama, 1., 0., tail, duration - tail)?;
+                self.blends.push(Crossfade::start(&self.panorama, false, handoff + (duration - tail), handoff + duration)?);
                 self.old_walls.push((layer, handoff + duration));
             }
             if !duration.is_zero() {
@@ -1204,6 +1208,11 @@ impl Overlay {
             self.returning = None;
         }
         soon(self.returning);
+        self.blends.retain_mut(|blend| {
+            let next = blend.tick(now).unwrap_or_default();
+            soon(next);
+            next.is_some()
+        });
         self.old_walls.retain(|(layer, t)| {
             if now >= *t {
                 let _ = self.panorama.Children().and_then(|v| v.Remove(&layer.visual));
@@ -1425,6 +1434,7 @@ mod tests {
         overlay.tick(blend_end);
         assert!(overlay.returning.is_some() && overlay.old_walls.len() == 1);
         overlay.tick(finish);
+        assert!(overlay.blends.is_empty());
         assert!(overlay.returning.is_none() && overlay.old_walls.is_empty());
         let still = Motion { reduced: true, ..motion };
         overlay.overview_only = true;

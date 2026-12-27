@@ -480,15 +480,51 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
     }
 }
 
+pub struct Crossfade {
+    visual: Visual,
+    incoming: bool,
+    start: Instant,
+    end: Instant,
+    next: Instant,
+}
+
+fn weight(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+impl Crossfade {
+    pub fn start(v: &impl Interface, incoming: bool, start: Instant, end: Instant) -> Result<Self> {
+        let visual: Visual = v.cast()?;
+        let k = if start < end { 0. } else { 1. };
+        visual.SetOpacity(if incoming { k } else { 1. - k })?;
+        Ok(Self { visual, incoming, start, end, next: start })
+    }
+
+    pub fn tick(&mut self, now: Instant) -> Result<Option<Instant>> {
+        if now < self.next {
+            return Ok(Some(self.next));
+        }
+        let done = now >= self.end;
+        let k = if done { 1. } else { weight((now - self.start).as_secs_f32() / (self.end - self.start).as_secs_f32()) };
+        self.visual.SetOpacity(if self.incoming { k } else { 1. - k })?;
+        self.next = (now + Duration::from_millis(8)).min(self.end);
+        Ok((!done).then_some(self.next))
+    }
+}
+
+#[test]
+fn wallpaper_blend_is_monotone_with_soft_endpoints() {
+    assert_eq!(weight(-0.1), 0.);
+    assert_eq!(weight(0.5), 0.5);
+    assert_eq!(weight(1.1), 1.);
+    assert!(weight(0.05) < 0.01 && weight(0.95) > 0.99);
+    for i in 0..100 {
+        assert!(weight(i as f32 / 100.) < weight((i + 1) as f32 / 100.));
+    }
+}
+
 pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
-    opacity(v, from, to, time, delay, ease)
-}
-
-pub fn crossfade(v: &impl Interface, from: f32, to: f32, time: Duration, delay: Duration) -> Result<()> {
-    opacity(v, Some(from), to, time, delay, |c| c.CreateCubicBezierEasingFunction(Vector2 { X: 0.42, Y: 0. }, Vector2 { X: 0.58, Y: 1. }))
-}
-
-fn opacity(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration, curve: fn(&Compositor) -> Result<CubicBezierEasingFunction>) -> Result<()> {
     let v: Visual = v.cast()?;
     if time.is_zero() {
         v.SetOpacity(to)?;
@@ -499,7 +535,7 @@ fn opacity(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay
     if let Some(f) = from {
         a.InsertKeyFrame(0.0, f)?;
     }
-    a.InsertKeyFrameWithEasingFunction(1.0, to, &curve(&c)?)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
     a.SetDuration(span(time))?;
     if !delay.is_zero() {
         a.SetDelayTime(span(delay))?;
