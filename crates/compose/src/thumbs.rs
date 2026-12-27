@@ -123,6 +123,8 @@ pub enum Travel {
     Arrive(f32),
 }
 
+type Movement<'a> = (&'a [(isize, Rect)], smooth_motion::Spring, Travel);
+
 fn moving_layers(origins: &[(isize, Rect)], pictures: &[Pic]) -> Vec<(usize, Rect)> {
     origins
         .iter()
@@ -209,16 +211,25 @@ impl Thumbs {
     }
     /// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
+        self.present(list, radius, None);
+    }
+    pub fn show_moving(&mut self, list: &[(isize, Rect)], radius: f32, origins: &[(isize, Rect)], spring: smooth_motion::Spring, way: Travel) {
+        self.present(list, radius, Some((origins, spring, way)));
+    }
+    fn present(&mut self, list: &[(isize, Rect)], radius: f32, movement: Option<Movement<'_>>) {
         if !self.healthy() {
             self.recover();
         }
-        if self.wanted == list {
+        if self.wanted == list && movement.is_none() {
             return;
         }
         self.apply(list, radius, true);
         let mut rebuilt = false;
         loop {
-            let ok = self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok());
+            let ok = match movement {
+                Some((origins, spring, way)) => self.travel(origins, spring, way).is_ok(),
+                None => self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok()),
+            };
             match after_commit(ok, rebuilt) {
                 Recovery::Done => break,
                 Recovery::Rebuild => {

@@ -62,7 +62,7 @@ pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
         },
     }
 }
-fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
+pub fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
     let k = (w as f32 / i.w as f32).max(h as f32 / i.h as f32);
     let (sw, sh) = ((w as f32 / k) as u32, (h as f32 / k) as u32);
     let (x, y) = ((i.w - sw.min(i.w)) / 2, (i.h - sh.min(i.h)) / 2);
