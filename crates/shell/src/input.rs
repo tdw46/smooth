@@ -147,6 +147,13 @@ impl App {
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
+                    (Slot::Sheet, None) if far > WINDOW_DRAG && self.panel() == Some(&What::Overview) => {
+                        let Some((Act::MissionWindow(h, _), _)) = self.screens[n].spot(Slot::Sheet, *place).map(|(s, r)| (s.act.clone(), r)) else { return };
+                        let preview = Cargo { win: h, at: self.last, grip: (crate::views::widgets::PREVIEW.0 / 2., -12.), home: Default::default(), to: None };
+                        self.shown.cargo = Some(preview);
+                        let _ = self.screens[n].haul(&self.st, self.motion, Some(&preview), 0);
+                        self.point(n, Some((x, y)));
+                    }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
@@ -429,6 +436,9 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
+        if self.panel() == Some(&What::Overview) && self.shown.cargo.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
         win::capture(None);
         match grab {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
@@ -437,6 +447,16 @@ impl App {
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
+                if let (Button::Left, Act::MissionWindow(handle, pid), Some((Slot::Sheet, Some(to)))) = (button, &spot.act, hit) {
+                    if spot.label == label {
+                        if let Some((Act::Desktop(id), _)) = self.screens[n].spot(Slot::Sheet, to).map(|(s, r)| (s.act.clone(), r)) {
+                            if id != self.st.mission.data.current {
+                                self.request_desktop(crate::desktops::Request::Move(*handle, *pid, id));
+                            }
+                            return;
+                        }
+                    }
+                }
                 if hit != Some((slot, Some(place))) || spot.label != label {
                     return;
                 }
@@ -489,6 +509,9 @@ impl App {
     }
     /// The button was released where we could not see it.
     pub fn let_go(&mut self) {
+        if self.panel() == Some(&What::Overview) && self.shown.cargo.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
             Grab::Press { win, slot, place, .. } => {
@@ -796,6 +819,33 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        if self.panel() == Some(&What::Overview) && !menu {
+            if self.st.field == Some(Field::Desktop) {
+                match k {
+                    VK_ESCAPE => {
+                        self.st.mission.editing = None;
+                        self.set_field(None);
+                        self.dirty |= topic::VIEW;
+                        return;
+                    }
+                    VK_RETURN => {
+                        self.submit(Field::Desktop);
+                        return;
+                    }
+                    _ => {}
+                }
+            } else {
+                match k {
+                    VK_F2 => {
+                        self.name_desktop(self.st.mission.data.current);
+                        return;
+                    }
+                    VK_LEFT | VK_UP => return self.step(-1),
+                    VK_RIGHT | VK_DOWN => return self.step(1),
+                    _ => {}
+                }
+            }
+        }
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
@@ -1041,6 +1091,7 @@ impl App {
             }
         };
         match k {
+            Key::Overview => toggle(self, What::Overview, false),
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),

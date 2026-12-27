@@ -124,6 +124,27 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::MissionWindow(h, pid) => {
+                if pid > 0 && wins::pid(smooth_platform::util::hwnd(h)) == pid {
+                    self.close(false);
+                    wins::activate(h);
+                }
+            }
+            Act::Desktop(id) => {
+                self.close(false);
+                if id != self.st.mission.data.current {
+                    self.request_desktop(crate::desktops::Request::Switch(id));
+                }
+            }
+            Act::CreateDesktop => {
+                self.close(false);
+                self.request_desktop(crate::desktops::Request::Create);
+            }
+            Act::NameDesktop(id) => self.name_desktop(id),
+            Act::ScrollDesktops(delta) => {
+                self.st.mission.offset = self.st.mission.offset.saturating_add_signed(delta).min(self.st.mission.data.desktops.len().saturating_sub(1));
+                self.dirty |= topic::VIEW;
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
@@ -532,6 +553,13 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::Desktop => {
+                if let Some((id, before)) = self.st.mission.editing.take() {
+                    self.set_field(None);
+                    self.request_desktop(crate::desktops::Request::Rename(id, before, text));
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

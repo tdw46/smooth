@@ -918,6 +918,7 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::Desktops(reply) => self.desktop_reply(reply),
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -1306,7 +1307,7 @@ impl App {
             self.volume_shown();
         }
     }
-    fn take_keys(&self) {
+    pub(crate) fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
@@ -1314,12 +1315,14 @@ impl App {
         keys::WIN.store(on && g.win_key, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
+        let overview = on && g.mission_control && !self.st.mission.data.desktops.is_empty();
+        keys::OVERVIEW.store(overview, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || overview || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1327,6 +1330,13 @@ impl App {
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
+        if self.st.cfg.general.mission_control && !self.run.trial {
+            if self.st.mission.tx.is_none() {
+                self.st.mission.tx = crate::desktops::start(self.link.clone());
+            }
+        } else {
+            self.st.mission = Default::default();
+        }
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
@@ -1651,6 +1661,9 @@ impl App {
         }
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
+        if fresh && self.panel() == Some(&What::Overview) {
+            self.leave_overview();
+        }
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
@@ -1695,6 +1708,19 @@ impl App {
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
+            What::Overview => {
+                self.st.mission.error = false;
+                let data = &mut self.st.mission.data;
+                data.frames = wins::overview_frames()
+                    .into_iter()
+                    .map(|(h, r)| {
+                        let id = data.frames.iter().find(|f| f.0 == h).map(|f| f.2).unwrap_or_default();
+                        (h, r, id)
+                    })
+                    .collect();
+                self.st.mission.offset = self.st.mission.data.active_index().saturating_sub(1);
+                self.request_desktop(crate::desktops::Request::Watch(true));
+            }
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
@@ -1751,6 +1777,9 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Overview {
+            self.leave_overview();
+        }
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2134,7 +2163,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.mission_control, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

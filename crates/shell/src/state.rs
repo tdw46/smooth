@@ -34,6 +34,7 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    Overview,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -101,6 +102,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    Desktop,
     Search,
     Todo,
     Agenda,
@@ -151,6 +153,11 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Desktop(u128),
+    MissionWindow(isize, u32),
+    NameDesktop(u128),
+    CreateDesktop,
+    ScrollDesktops(isize),
     None,
     Open(What),
     Toggle(What),
@@ -429,6 +436,7 @@ pub struct State {
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
+    pub mission: crate::desktops::Model,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -510,6 +518,7 @@ impl State {
             screen_day: 0,
             wifi_ask: None,
             switch: vec![],
+            mission: Default::default(),
             monitor: 0,
             main: 0,
             claude_ready: false,

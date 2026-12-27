@@ -75,7 +75,7 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 }
 
 /// Would the taskbar show it?
-fn on_taskbar(h: HWND) -> bool {
+fn on_taskbar(h: HWND, other_desktops: bool) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return false;
@@ -89,11 +89,38 @@ fn on_taskbar(h: HWND) -> bool {
             return false;
         }
         // Apps may ask the taskbar to leave a window out.
-        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || cloaked(h) {
+        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || (!other_desktops && cloaked(h)) {
             return false;
         }
         !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
     }
+}
+
+pub fn overview_frames() -> Vec<(isize, Rect)> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        let mut r = RECT::default();
+        unsafe {
+            if on_taskbar(h, true) {
+                if IsIconic(h).as_bool() {
+                    let mut pos = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                    if GetWindowPlacement(h, &mut pos).is_ok() {
+                        r = pos.rcNormalPosition;
+                    }
+                } else {
+                    let _ = GetWindowRect(h, &mut r);
+                }
+                if r.right > r.left && r.bottom > r.top {
+                    (*(l.0 as *mut Vec<(isize, Rect)>)).push((id(h), rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)));
+                }
+            }
+        }
+        true.into()
+    }
+    let mut frames = vec![];
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut frames as *mut _ as isize));
+    }
+    frames
 }
 
 fn window_aumid(h: HWND) -> Option<String> {
@@ -141,7 +168,7 @@ impl Lister {
         let mut owners = self.owners.borrow_mut();
         let out: Vec<Win> = all
             .into_iter()
-            .filter(|h| on_taskbar(*h))
+            .filter(|h| on_taskbar(*h, false))
             .filter_map(|h| {
                 let t = title(id(h));
                 if t.is_empty() {
