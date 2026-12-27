@@ -6,6 +6,7 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| [Mission Control](MISSION-CONTROL.md) | [Win+Tab overview](https://github.com/tdw46/smooth/tree/feature/mission-control) and native desktop names | Check rename, live previews, switching and the shortcut toggle |
 | [Switcher spring](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/alt-tab-spring) | Centered glass and thumbnail motion | Cycle quickly, release, repeat with reduced motion |
 | [Task close controls](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/task-close-controls) | × in Alt+Tab and usage lists, guarded actions and tooltips | Use disposable apps, include a stale PID and Explorer |
 | [File integration](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/rustyfiles-integration) | Optional file routing, icon, settings and shell coordination | Test with and without the companion |

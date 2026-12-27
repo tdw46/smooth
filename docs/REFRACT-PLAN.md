@@ -69,7 +69,7 @@ Smooth’s compositor moves its own visuals. A live [DWM thumbnail](https://lear
 
 ## 2. Workspaces and app transitions
 
-- [ ] [Mission Control and native desktop synchronization](NATIVE-DESKTOP-OVERVIEW.md) — prototype read-only enumeration before taking Win+Tab.
+- [ ] [Mission Control and native desktop synchronization](NATIVE-DESKTOP-OVERVIEW.md) — first port available, verify multi-monitor behavior and recovery.
 
 Each milestone starts on its own branch from current upstream. Keep independent changes separate. Target a dependency branch for stacked reviews and document the base. Merge tested changes into the evaluation main branch.
 

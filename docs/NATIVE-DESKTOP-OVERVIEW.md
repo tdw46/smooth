@@ -1,19 +1,23 @@
 # Native desktop overview
 
-Goal — press Win+Tab to spread windows across each display. A horizontal desktop strip at the top shows the real Windows desktops in order, with their current names. Keep Alt+Tab fast and separate. This is a design and test plan. The shortcut still opens Windows Task View.
+[Mission Control](MISSION-CONTROL.md) is available under Settings → Shortcuts → Win+Tab. The first port uses the WacOS arrangement on a single overview surface with all current-desktop windows. The top strip reads the Windows desktop order and names. The roadmap below tracks verification and follow-up work.
 
-## What to reuse
+## Current implementation
+
+Merged from feature/mission-control. Windows 11 build 26300.10253 passed native ID and name reads, temporary desktop creation, Unicode rename, independent readback, empty desktop removal and a check that existing desktop names, order and active ID were preserved. The compositor test uses a temporary native preview. Remaining work includes user interaction testing, live desktop strip images, monitor-specific layouts, native change notifications and wider version coverage.
+
+## Other references
 
 | Project | Relevant behavior | Integration decision |
 | --- | --- | --- |
-| [WinDeck](https://github.com/akirousnow/windeck) | Rust and GPUI overview, top desktop capsules, native desktop switching, Alt+Q. Its documented rename action is for soft spaces. | Closest visual reference. Native rename round trips still need verification. No code import. |
+| [WinDeck](https://github.com/akirousnow/windeck) | Rust and GPUI overview, top desktop capsules, native desktop switching, Alt+Q. Its documented rename action is for soft spaces. | Alternative visual reference. Native rename round trips still need verification. No code import. |
 | [WinSpaces](https://github.com/izantech/winspaces) | Win+Tab overview, live previews, drag between spaces and independent monitor layouts. | Study the interactions. Separate spaces would diverge from Windows Task View. |
 | [Renku Mission Control](https://github.com/ltouati/RenkuMissionControl) | Exposé-style arrangement for another desktop environment. | Compare layout behavior on uneven windows. |
 | [VirtualDesktopAccessor](https://github.com/Ciantic/VirtualDesktopAccessor) and [winvd](https://docs.rs/winvd/latest/winvd/) | Rust API for native desktop [names](https://docs.rs/winvd/latest/winvd/struct.Desktop.html) and [events](https://docs.rs/winvd/latest/winvd/enum.DesktopEvent.html). | Prototype behind an isolated, version-gated adapter. These undocumented interfaces can change with Windows builds. |
 
 The public [IVirtualDesktopManager](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ivirtualdesktopmanager) supports membership, desktop IDs and moving windows. It lacks desktop naming and enumeration. Keep Windows authoritative and never write desktop registry values. Retain the existing Smooth compositor and thumbnail stack.
 
-## Pull request sequence
+## Follow-up branches and release checks
 
 - [ ] **feature/desktop-provider** — Start read-only on a worker with COM initialized. Probe support on Windows 11 build 26300.10253 and supported stable builds. Enumerate by GUID, order, current desktop and native name, including unnamed defaults. Subscribe to desktop change, rename, create, delete and reorder, then reconcile with a fresh snapshot. Reconnect after Explorer restarts. Fail closed on unsupported versions or without Explorer.
 - [ ] **feature/desktop-overview** — Begin behind a settings action. Reserve a top strip for desktop previews, active accent, names and a create control. Pack windows below, preserving aspect, relative positions and monitor affinity. Animate from source bounds using the switcher spring. Use one live DWM thumbnail per visible eligible window. Show a title and app icon when minimized, cloaked, protected or unavailable. Stop work while closed. Respect reduced motion.
