@@ -133,6 +133,7 @@ pub enum Slot {
 
 pub struct Overlay {
     pub m: Monitor,
+    pub overview_only: bool,
     pub scale: f32,
     pub ctx: Ctx,
     pub show: isize,
@@ -221,6 +222,7 @@ impl Overlay {
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
+            overview_only: false,
             scale,
             show,
             input,
@@ -322,7 +324,7 @@ impl Overlay {
         (layout::STRIP * self.scale).round() as i32
     }
     pub fn reserve(&mut self, st: &State, on: bool) {
-        if !on {
+        if self.overview_only || !on {
             self.strip = None;
             self.strip_at = None;
             return;
@@ -381,7 +383,7 @@ impl Overlay {
             self.panels.Children()?.Remove(&s.glass.root)?;
         }
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
-        let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        let mut places = if self.overview_only { Vec::new() } else { layout::islands(st, &sh, &mut self.ctx, grown) };
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -847,7 +849,7 @@ impl Overlay {
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
-        if self.side != Side::Here && !self.kept_off {
+        if !self.overview_only && self.side != Side::Here && !self.kept_off {
             // A thread at the edge brings the bar back.
             let strip = (2.0 * k).round().max(2.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
@@ -1374,7 +1376,10 @@ mod tests {
         overlay.tick(Instant::now() + Duration::from_secs(2));
         assert!(overlay.returning.is_none() && overlay.old_walls.is_empty());
         let still = Motion { reduced: true, ..motion };
-        overlay.refresh(&st, still, &shown, u32::MAX).unwrap();
+        overlay.overview_only = true;
+        let other = Shown { panel: Some(Panel { what: What::Overview, monitor: -1, from: Rect::default() }), ..Default::default() };
+        overlay.refresh(&st, still, &other, u32::MAX).unwrap();
+        assert!(overlay.bar.is_empty() && overlay.sheet.is_some());
         overlay.refresh(&st, still, &Shown::default(), u32::MAX).unwrap();
         assert!(overlay.returning.is_none());
         win::destroy(h);

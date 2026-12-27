@@ -297,6 +297,10 @@ impl App {
     }
     pub fn leave_overview(&mut self) {
         self.cancel(Tick::DesktopFlight);
+        if self.screens.iter().any(|s| s.overview_only) {
+            let period = self.motion.overview().map_or(0, |s| (s.period().as_millis() * 7) as u64);
+            self.later(Tick::RetireOverview, period.max(300));
+        }
         self.st.mission.flight = None;
         self.st.mission.pending = 0;
         self.shown.cargo = None;

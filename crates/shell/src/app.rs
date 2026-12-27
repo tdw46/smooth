@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     DesktopFlight,
+    RetireOverview,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -607,6 +608,15 @@ impl App {
             }
             Tick::Paste => self.go_on_pasting(),
             Tick::DesktopFlight => self.fly_desktop(),
+            Tick::RetireOverview => {
+                if self.panel() != Some(&What::Overview) {
+                    self.screens.retain(|s| !s.overview_only);
+                    if self.screen(self.st.monitor).is_none() {
+                        self.st.monitor = self.st.main;
+                    }
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Tick::Land => self.land(),
             Tick::Level => self.level(),
             Tick::Windows => {
@@ -1397,7 +1407,7 @@ impl App {
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && (c.general.replace_taskbar || crate::companion()) && !self.run.trial;
         let top = (c.bar.edge == Edge::Top) as i32;
-        win::bands(self.screens.iter().map(|s| (s.m.x, s.m.y, (top << 12) | if on { s.band_height().clamp(0, 4095) } else { 0 })).collect());
+        win::bands(self.screens.iter().filter(|s| !s.overview_only).map(|s| (s.m.x, s.m.y, (top << 12) | if on { s.band_height().clamp(0, 4095) } else { 0 })).collect());
         for s in &mut self.screens {
             s.reserve(&self.st, on && !crate::companion());
         }
@@ -1573,7 +1583,7 @@ impl App {
                 self.after(Tick::Look, 400);
             }
             let s = &self.screens[n];
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
+            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id || p.what == What::Overview).map(|p| in_the_middle(&p.what));
             let cargo =
                 self.shown.destination.is_some_and(|l| l.monitor == id) || self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
@@ -1668,7 +1678,7 @@ impl App {
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
         let m = util::monitor_at(x, y);
-        if self.screens.iter().any(|s| s.m.id == m) {
+        if self.screens.iter().any(|s| s.m.id == m && !s.overview_only) {
             m
         } else {
             self.st.monitor
@@ -1761,6 +1771,17 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Overview => {
+                self.cancel(Tick::RetireOverview);
+                if !self.run.trial && self.run.screens == 0 && !self.st.cfg.bar.all_screens {
+                    for monitor in util::monitors() {
+                        if self.screen(monitor.id).is_none() {
+                            if let Ok(mut extra) = Overlay::new(&self.gfx, &self.st, &monitor) {
+                                extra.overview_only = true;
+                                self.screens.push(extra);
+                            }
+                        }
+                    }
+                }
                 self.st.mission.error = false;
                 let data = &mut self.st.mission.data;
                 data.frames = wins::overview_frames()
