@@ -977,6 +977,37 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires a signed-in Windows desktop"]
+    fn switcher_reopens_during_its_spring() {
+        use windows::Win32::System::WinRT::*;
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+        };
+        win::register().unwrap();
+        let m = smooth_platform::util::monitors().remove(0);
+        let gfx = Gfx::new().unwrap();
+        let mut st = crate::render::demo(true, None, None);
+        st.switch.truncate(4);
+        assert!(!st.switch.is_empty());
+        let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
+        overlay.restyle(&st, Motion::default(), false, None).unwrap();
+        let shown = Shown { panel: Some(Panel { what: What::Switcher, monitor: m.id, from: Rect::default() }), ..Default::default() };
+        let motion = Motion::default();
+        overlay.thumbs.spring_in((100., 100.), 0.8, motion.switcher().unwrap()).unwrap();
+        assert!(overlay.thumbs.healthy());
+        overlay.thumbs.reset_scale();
+        for motion in [motion, motion, Motion { reduced: true, ..motion }] {
+            overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+            let sheet = overlay.sheet.as_ref().unwrap();
+            assert_eq!(sheet.what, What::Switcher);
+            assert!(sheet.rect.w > 0. && sheet.rect.h > 0.);
+            overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+            assert!(overlay.sheet.is_none());
+        }
+    }
+
+    #[test]
     fn refreshes_do_not_starve_pending_window_previews() {
         let t0 = Instant::now();
         let delay = Duration::from_millis(180);
