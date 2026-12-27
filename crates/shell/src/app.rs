@@ -448,6 +448,17 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        let overview = self.panel() == Some(&What::Overview);
+        if overview != self.screens.iter().any(|s| s.surface(Slot::Sheet).is_some_and(|p| p.what == What::Overview)) {
+            let data = &mut self.st.mission.data;
+            data.frames = wins::overview_frames()
+                .into_iter()
+                .map(|(h, r)| {
+                    let id = data.frames.iter().find(|f| f.0 == h).map(|f| f.2).unwrap_or_default();
+                    (h, r, id)
+                })
+                .collect();
+        }
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -1733,14 +1744,6 @@ impl App {
                     }
                 }
                 self.st.mission.error = false;
-                let data = &mut self.st.mission.data;
-                data.frames = wins::overview_frames()
-                    .into_iter()
-                    .map(|(h, r)| {
-                        let id = data.frames.iter().find(|f| f.0 == h).map(|f| f.2).unwrap_or_default();
-                        (h, r, id)
-                    })
-                    .collect();
                 self.st.mission.offset = self.st.mission.data.active_index().saturating_sub(1);
                 self.request_desktop(crate::desktops::Request::Watch(true));
             }

@@ -110,7 +110,10 @@ pub fn draw(ui: &mut Ui) {
     let shade = smooth_core::color::rgb(if c.text.r > 0.5 { 0x090b16 } else { 0xf8f9ff });
     ui.p.fill_gradient(ui.p.area(), 0., &[(0., shade.alpha(0.48)), (0.16, shade.alpha(0.31)), (0.23, shade.alpha(0.04)), (1., shade.alpha(0.07))], false);
     let row = area.cut_top((area.h * 0.178).clamp(82., 162.));
+    let strip = ui.out.thumbs.len();
     desktop_strip(ui, row);
+    ui.out.thumbs[strip..].reverse();
+    let windows = ui.out.thumbs.len();
     let data = &st.mission.data;
     area.cut_top(18.);
     if st.mission.error {
@@ -150,6 +153,7 @@ pub fn draw(ui: &mut Ui) {
         }
         ui.spot(slot, &w.title, 10., Act::MissionWindow(w.hwnd, w.pid));
     }
+    ui.out.thumbs[windows..].reverse();
 }
 
 fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect> {
