@@ -25,6 +25,7 @@ pub enum Key {
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     Overview,
+    DesktopBy(isize),
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -269,6 +270,10 @@ impl Machine {
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if !self.alt && ctrl && !self.shift && on.overview && matches!(v, VK_LEFT | VK_RIGHT) {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::DesktopBy(if v == VK_RIGHT { 1 } else { -1 })) };
+            }
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
@@ -583,6 +588,13 @@ mod tests {
     }
     #[test]
     fn mission_control_is_gated_separately() {
+        for (key, delta) in [(VK_LEFT.0, -1), (VK_RIGHT.0, 1)] {
+            let seq = [(LWIN, true), (VK_LCONTROL.0, true), (key, true), (key, false), (VK_LCONTROL.0, false), (LWIN, false)];
+            let got = run(&mut Machine::default(), &ALL, &seq);
+            assert_eq!(got[2].key, Some(Key::DesktopBy(delta)));
+            assert!(got[2].swallow && got[3].swallow && got[5].key.is_none());
+            assert!(!run(&mut Machine::default(), &On { overview: false, ..ALL }, &seq)[2].swallow);
+        }
         let keys = [(LWIN, true), (TAB, true), (TAB, true), (TAB, false), (LWIN, false)];
         let got = run(&mut Machine::default(), &ALL, &keys);
         assert_eq!(got[1].key, Some(Key::Overview));

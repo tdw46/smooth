@@ -1,11 +1,14 @@
-use crate::app::App;
+use crate::app::{App, Tick};
 use crate::jobs::{Link, Msg};
 use crate::state::{Field, What};
 use crate::views::topic;
+use smooth_compose::Bitmap;
 use smooth_core::Rect;
+use smooth_platform::{image::Pixels, wallpaper};
 use smooth_platform::{util, wins};
 use std::sync::mpsc::{channel, Sender};
 use std::time::Duration;
+use std::{collections::HashMap, rc::Rc};
 use windows_vd::core::GUID;
 use windows_vd::Win32::Foundation::HWND;
 
@@ -14,6 +17,7 @@ pub struct Snapshot {
     pub desktops: Vec<(u128, String)>,
     pub current: u128,
     pub frames: Vec<(isize, Rect, u128)>,
+    pub apps: HashMap<isize, String>,
 }
 
 impl Snapshot {
@@ -33,14 +37,88 @@ impl Snapshot {
 #[derive(Default)]
 pub struct Model {
     pub data: Snapshot,
+    pub walls: HashMap<(u128, isize), Rc<Bitmap>>,
+    pub flight: Option<Transfer>,
+    pub pending: isize,
     pub editing: Option<(u128, String)>,
     pub offset: usize,
     pub tx: Option<Sender<Request>>,
     pub error: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct Transfer {
+    pub from: u128,
+    pub to: u128,
+    pub direction: f32,
+    pub sent: bool,
+    pub direct: bool,
+}
+
+type Pictures = HashMap<(u128, isize), Pixels>;
+
+pub fn frost_top(p: &mut Pixels) {
+    let height = p.h.div_ceil(5);
+    let stride = p.w as usize * 4;
+    if stride == 0 || height == 0 {
+        return;
+    }
+    let mut fog = Pixels { w: p.w, h: height, bgra: p.bgra[..stride * height as usize].to_vec() };
+    fog.blur((p.w as usize / 96).clamp(4, 26));
+    for (y, row) in fog.bgra.chunks_exact(stride).enumerate() {
+        let t = 1. - y as f32 / height as f32;
+        let weight = (256. * t * t * (3. - 2. * t)) as u32;
+        for (x, &v) in row.iter().enumerate() {
+            let c = &mut p.bgra[y * stride + x];
+            *c = ((*c as u32 * (256 - weight) + v as u32 * weight) >> 8) as u8;
+        }
+    }
+}
+
+fn backgrounds(s: &Snapshot, previous: &mut String) -> Option<Pictures> {
+    use wallpaper::Picture;
+    let mut key = String::new();
+    let monitors = util::monitors();
+    let mut sources = vec![];
+    for m in monitors {
+        let source = wallpaper::current(m.x + m.w / 2, m.y + m.h / 2);
+        let k = (2048. / m.w.max(m.h) as f32).min(1.);
+        sources.push(((0, m.id), source, (m.w as f32 * k).round() as u32, (m.h as f32 * k).round() as u32));
+    }
+    for &(id, _) in &s.desktops {
+        let path = winvd::get_desktop(GUID::from_u128(id)).get_wallpaper().unwrap_or_default();
+        if !path.is_empty() && std::path::Path::new(&path).is_file() {
+            sources.push(((id, 0), Picture::File(path), 400, 225));
+        }
+    }
+    for (id, src, w, h) in &sources {
+        key.push_str(&format!("{id:?}/{w}/{h}/"));
+        match src {
+            Picture::File(path) => key.push_str(&format!("{path}/{:?}", std::fs::metadata(path).and_then(|m| m.modified()).ok())),
+            Picture::Colour(r, g, b) => key.push_str(&format!("{r}/{g}/{b}")),
+        }
+    }
+    if key == *previous {
+        return None;
+    }
+    *previous = key;
+    Some(
+        sources
+            .into_iter()
+            .map(|(id, src, w, h)| {
+                let mut p = wallpaper::pixels(&src, w.max(1), h.max(1));
+                if id.0 == 0 {
+                    frost_top(&mut p);
+                }
+                (id, p)
+            })
+            .collect(),
+    )
+}
+
 pub enum Request {
     Watch(bool),
+    Step(isize),
     Switch(u128),
     Create,
     Rename(u128, String, String),
@@ -49,6 +127,9 @@ pub enum Request {
 
 pub struct Reply {
     pub data: Option<Snapshot>,
+    pub walls: Option<Pictures>,
+    pub switched: bool,
+    pub step: Option<isize>,
     pub action: bool,
     pub failed: bool,
 }
@@ -81,13 +162,14 @@ fn snapshot(windows: bool) -> Option<Snapshot> {
     } else {
         vec![]
     };
-    Some(Snapshot { current, desktops, frames })
+    let apps = frames.iter().filter_map(|(h, _, _)| util::process_path(wins::pid(util::hwnd(*h))).map(|p| (*h, p))).collect();
+    Some(Snapshot { current, desktops, frames, apps })
 }
 
 fn apply(command: Request) -> Option<()> {
     let by_id = |id| winvd::get_desktop(GUID::from_u128(id));
     match command {
-        Request::Watch(_) => return Some(()),
+        Request::Watch(_) | Request::Step(_) => return Some(()),
         Request::Switch(id) => winvd::switch_desktop(by_id(id)).ok()?,
         Request::Create => {
             let d = winvd::create_desktop().ok()?;
@@ -123,20 +205,24 @@ pub fn start(link: Link) -> Option<Sender<Request>> {
         .name("desktop-overview".into())
         .spawn(move || {
             if !supported() {
-                link.send(Msg::Desktops(Reply { data: None, action: false, failed: true }));
+                link.send(Msg::Desktops(Reply { data: None, walls: None, switched: false, step: None, action: false, failed: true }));
                 return;
             }
+            let mut walls_key = String::new();
             let mut watching = false;
             let mut command = Request::Watch(false);
             loop {
-                let action = !matches!(command, Request::Watch(_));
+                let step = if let Request::Step(n) = command { Some(n) } else { None };
+                let action = !matches!(command, Request::Watch(_) | Request::Step(_));
                 if let Request::Watch(show) = &command {
                     watching = *show;
                 }
+                let switched = matches!(command, Request::Switch(_) | Request::Create);
                 let failed = apply(command).is_none();
                 let data = snapshot(true);
                 let retry = data.is_none();
-                link.send(Msg::Desktops(Reply { data, action, failed }));
+                let walls = data.as_ref().filter(|_| step.is_none()).and_then(|s| backgrounds(s, &mut walls_key));
+                link.send(Msg::Desktops(Reply { data, action, failed, walls, switched, step }));
                 command = if watching || retry {
                     match rx.recv_timeout(if retry { Duration::from_secs(15) } else { Duration::from_millis(850) }) {
                         Ok(next) => next,
@@ -154,7 +240,65 @@ pub fn start(link: Link) -> Option<Sender<Request>> {
 }
 
 impl App {
+    pub fn move_desktop(&mut self, delta: isize) {
+        self.request_desktop(Request::Step(delta));
+    }
+    fn step_desktop(&mut self, delta: isize) {
+        let m = &mut self.st.mission;
+        if m.flight.is_some() {
+            m.pending = (m.pending + delta).clamp(-12, 12);
+            return;
+        }
+        let data = &m.data;
+        let i = data.active_index().saturating_add_signed(delta).min(data.desktops.len().saturating_sub(1));
+        if i == data.active_index() {
+            return;
+        }
+        let Some(&(id, _)) = data.desktops.get(i) else { return };
+        let direct = self.panel() != Some(&What::Overview);
+        if direct {
+            self.open(What::Overview, Some(self.here()), None);
+        }
+        self.visit_desktop(id, direct);
+    }
+    pub fn visit_desktop(&mut self, to: u128, direct: bool) {
+        let m = &mut self.st.mission;
+        if m.flight.is_some() {
+            return;
+        }
+        let from = m.data.current;
+        if to == from {
+            self.close(true);
+            return;
+        }
+        let index = m.data.desktops.iter().position(|d| d.0 == to).unwrap_or(m.data.desktops.len());
+        let direction = if index > m.data.active_index() { 1. } else { -1. };
+        m.flight = Some(Transfer { from, to, direction, direct, sent: false });
+        self.dirty |= topic::VIEW;
+        let delay = self.motion.overview().map_or(0, |s| (s.period().as_millis() * 3) as u64);
+        self.later(Tick::DesktopFlight, delay);
+    }
+    pub fn fly_desktop(&mut self) {
+        let Some(f) = self.st.mission.flight.as_mut() else { return };
+        if !f.sent {
+            f.sent = true;
+            let req = if f.to == 0 { Request::Create } else { Request::Switch(f.to) };
+            self.request_desktop(req);
+            self.later(Tick::DesktopFlight, 2400);
+            return;
+        }
+        let back = self.st.mission.data.current == f.from;
+        self.windows();
+        let delta = std::mem::take(&mut self.st.mission.pending);
+        self.close(back);
+        if delta != 0 && !back {
+            self.move_desktop(delta);
+        }
+    }
     pub fn leave_overview(&mut self) {
+        self.cancel(Tick::DesktopFlight);
+        self.st.mission.flight = None;
+        self.st.mission.pending = 0;
         self.shown.cargo = None;
         self.st.mission.editing = None;
         self.st.drafts.remove(&Field::Desktop);
@@ -186,6 +330,12 @@ impl App {
         let open = self.panel() == Some(&What::Overview);
         let data = reply.data.unwrap_or_default();
         let m = &mut self.st.mission;
+        if let Some(walls) = reply.walls {
+            m.walls = walls.into_iter().map(|(key, p)| (key, Bitmap::new(p.w, p.h, p.bgra))).collect();
+            if open {
+                self.dirty |= topic::VIEW;
+            }
+        }
         let ready = !data.desktops.is_empty();
         let changed = ready == m.data.desktops.is_empty();
         if reply.action || !ready {
@@ -203,6 +353,20 @@ impl App {
         if !ready && open {
             self.close(true);
         }
+        if open && ready && self.st.mission.flight.is_some_and(|f| f.sent && (reply.switched || self.st.mission.data.current != f.from)) {
+            if reply.failed {
+                self.st.mission.flight = None;
+                self.st.mission.pending = 0;
+                self.cancel(Tick::DesktopFlight);
+                self.dirty |= topic::VIEW;
+            } else if self.st.mission.flight.is_some_and(|f| self.st.mission.data.current != f.from) {
+                self.windows();
+                self.later(Tick::DesktopFlight, if self.motion.overview().is_some() { 75 } else { 0 });
+            }
+        }
+        if let Some(delta) = reply.step.filter(|_| ready) {
+            self.step_desktop(delta);
+        }
         if reply.failed && reply.action {
             self.say("Mission Control", "Windows could not apply that change");
         }
@@ -212,6 +376,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_picker_band_is_frosted() {
+        let mut p = Pixels { w: 96, h: 100, bgra: [0, 0, 0, 255, 255, 255, 255, 255].repeat(4800) };
+        let before = p.clone();
+        frost_top(&mut p);
+        assert_ne!(p.bgra[0], 0);
+        assert!(p.bgra[19 * 384] < p.bgra[0]);
+        assert_eq!(p.bgra[20 * 384..], before.bgra[20 * 384..]);
+    }
     #[test]
     fn ids_survive_reordering() {
         let mut s = Snapshot { desktops: vec![(1, "".into()), (2, "草稿".into())], current: 2, ..Default::default() };
@@ -247,6 +420,10 @@ mod tests {
     fn native_desktop_snapshot() {
         assert!(supported());
         let data = snapshot(true).unwrap();
+        let mut key = String::new();
+        let walls = backgrounds(&data, &mut key).unwrap();
+        assert!(util::monitors().iter().all(|m| walls.contains_key(&(0, m.id))));
+        assert!(backgrounds(&data, &mut key).is_none());
         assert_eq!(data.desktops.iter().filter(|d| d.0 == data.current).count(), 1);
         assert!(!data.frames.is_empty());
         for (id, name) in &data.desktops {

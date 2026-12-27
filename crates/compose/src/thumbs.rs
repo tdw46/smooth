@@ -109,21 +109,50 @@ fn spring_curve(tree: &Tree, start: f32, end: f32, spring: smooth_motion::Spring
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Travel {
+    Open,
+    Return(f32),
+    Depart(f32, f32),
+    Arrive(f32),
+}
+
 impl Thumbs {
-    pub fn spread(&self, origins: &[(isize, Rect)], spring: smooth_motion::Spring) -> Result<usize> {
+    pub fn travel(&self, origins: &[(isize, Rect)], spring: smooth_motion::Spring, way: Travel) -> Result<usize> {
         let Some(tree) = self.tree.as_ref() else { return Ok(0) };
         let mut count = 0;
         unsafe {
             for pic in &self.shown {
                 let Some(page) = &pic.page else { continue };
-                let Some((_, from)) = origins.iter().find(|(h, _)| *h == pic.source) else { continue };
+                let original = origins.iter().find(|(h, _)| *h == pic.source).filter(|_| !self.shown.iter().any(|p| p.source == pic.source && p.at.y > pic.at.y)).map(|v| v.1);
+                let current = pic.fills;
+                let home = original.unwrap_or(current);
+                let interpolate = |t: f32| (1. + (pic.k - 1.) * t, home.x + (current.x - home.x) * t, home.y + (current.y - home.y) * t);
+                let shifted = |q: (f32, f32, f32), x: f32| (q.0 * 0.84, q.1 + x + current.w * 0.08, q.2 + current.h * 0.08);
+                let (start, end, fade) = match way {
+                    Travel::Open if original.is_some() => (interpolate(0.), interpolate(1.), None),
+                    Travel::Open => continue,
+                    Travel::Return(t) if original.is_some() => (interpolate(t), interpolate(0.), None),
+                    Travel::Return(_) => (interpolate(1.), interpolate(1.), Some((1., 0.))),
+                    Travel::Depart(x, t) => {
+                        let at = if original.is_some() { interpolate(t) } else { interpolate(1.) };
+                        (at, shifted(at, -x), Some((1., 0.)))
+                    }
+                    Travel::Arrive(x) => (shifted(interpolate(1.), x), interpolate(1.), Some((0., 1.))),
+                };
                 let matrix = tree.dev.CreateMatrixTransform()?;
-                let scale = spring_curve(tree, 1., pic.k, spring)?;
+                let scale = spring_curve(tree, start.0, end.0, spring)?;
                 matrix.SetMatrixElement(0, 0, &scale)?;
                 matrix.SetMatrixElement(1, 1, &scale)?;
-                matrix.SetMatrixElement(2, 0, &spring_curve(tree, from.x, pic.fills.x, spring)?)?;
-                matrix.SetMatrixElement(2, 1, &spring_curve(tree, from.y, pic.fills.y, spring)?)?;
+                matrix.SetMatrixElement(2, 0, &spring_curve(tree, start.1, end.1, spring)?)?;
+                matrix.SetMatrixElement(2, 1, &spring_curve(tree, start.2, end.2, spring)?)?;
                 page.SetTransform(&matrix)?;
+                if let Some((a, b)) = fade {
+                    let effect = tree.dev.CreateEffectGroup()?;
+                    let opacity = spring_curve(tree, a, b, smooth_motion::Spring::new(spring.omega * 1.65, 1.))?;
+                    effect.SetOpacity(&opacity)?;
+                    page.SetEffect(&effect)?;
+                }
                 count += 1;
             }
             tree.dev.Commit()?;
