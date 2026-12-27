@@ -26,7 +26,7 @@ pub enum Grab {
         win: isize,
         slot: Slot,
         place: Place,
-        label: String,
+        pressed: Pressed,
         target: Option<TaskTarget>,
         button: Button,
         x: f32,
@@ -68,6 +68,25 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+
+#[derive(PartialEq)]
+pub enum Pressed {
+    Window(isize, u32),
+    Desktop(u128),
+    Rename(u128),
+    Label(String),
+}
+
+impl Pressed {
+    fn new(act: &Act, label: &str) -> Self {
+        match act {
+            Act::MissionWindow(h, pid) => Self::Window(*h, *pid),
+            Act::Desktop(id) => Self::Desktop(*id),
+            Act::NameDesktop(id) => Self::Rename(*id),
+            _ => Self::Label(label.to_owned()),
+        }
+    }
+}
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -431,7 +450,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), target: task_target(&spot.act), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place, pressed: Pressed::new(&spot.act, &spot.label), target: task_target(&spot.act), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
     }
@@ -472,23 +491,24 @@ impl App {
         }
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, target, button: b, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, pressed, target, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
+                if Pressed::new(&spot.act, &spot.label) != pressed {
+                    return;
+                }
                 if let (Button::Left, Act::MissionWindow(handle, pid), Some((Slot::Sheet, Some(to)))) = (button, &spot.act, hit) {
-                    if spot.label == label {
-                        if let Some((Act::Desktop(id), _)) = self.screens[n].spot(Slot::Sheet, to).map(|(s, r)| (s.act.clone(), r)) {
-                            if id != self.st.mission.data.current {
-                                self.request_desktop(crate::desktops::Request::Move(*handle, *pid, id));
-                            }
-                            return;
+                    if let Some((Act::Desktop(id), _)) = self.screens[n].spot(Slot::Sheet, to).map(|(s, r)| (s.act.clone(), r)) {
+                        if id != self.st.mission.data.current {
+                            self.request_desktop(crate::desktops::Request::Move(*handle, *pid, id));
                         }
+                        return;
                     }
                 }
-                if hit != Some((slot, Some(place))) || spot.label != label || task_target(&spot.act) != target {
+                if hit != Some((slot, Some(place))) || task_target(&spot.act) != target {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
@@ -1408,6 +1428,16 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_press_tracks_windows_and_desktops_during_refresh() {
+        let before = Pressed::new(&Act::MissionWindow(7, 42), "Editor");
+        assert!(before == Pressed::new(&Act::MissionWindow(7, 42), "Editor *"));
+        assert!(before != Pressed::new(&Act::MissionWindow(8, 42), "Editor"));
+        assert!(before != Pressed::new(&Act::MissionWindow(7, 43), "Editor"));
+        assert!(Pressed::new(&Act::Desktop(1), "Work") != Pressed::new(&Act::Desktop(2), "Work"));
+        assert!(Pressed::new(&Act::NameDesktop(1), "Rename desktop") != Pressed::new(&Act::NameDesktop(2), "Rename desktop"));
+    }
 
     #[test]
     fn changing_rows_cancel_a_task_click() {
