@@ -421,7 +421,7 @@ impl Tile {
     pub fn capture(h: isize, monitor: isize, scale: f32) -> Option<Self> {
         let w = hwnd(h);
         unsafe {
-            if !Self::candidate(h) || !on_taskbar(w) || fullscreen(h).is_some() {
+            if !Self::candidate(h) || !on_taskbar(w, false) || fullscreen(h).is_some() {
                 return None;
             }
             let owner = identity(w)?;
