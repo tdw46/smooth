@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod arrange;
 mod clips;
+mod desktops;
 mod drop;
 mod glide;
 mod guard;

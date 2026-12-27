@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 rf-glass = { path = "../../vendor/rf-glass" }
+winvd = "=0.0.49"
+windows-vd = { package = "windows", version = "0.58", features = ["Win32_Foundation"] }
 smooth-core.workspace = true
 smooth-motion.workspace = true
 smooth-compose.workspace = true

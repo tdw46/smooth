@@ -91,24 +91,52 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
     tree_valid && wanted == list
 }
 
+fn spring_curve(tree: &Tree, start: f32, end: f32, spring: smooth_motion::Spring) -> Result<IDCompositionAnimation> {
+    unsafe {
+        let curve = tree.dev.CreateAnimation()?;
+        let duration = spring.settle(0.0005);
+        let step = duration / 40.;
+        for i in 0..40 {
+            let t = i as f32 * step;
+            let (a, v) = spring.sample(start, 0., end, t);
+            let (b, w) = spring.sample(start, 0., end, t + step);
+            let slope = (b - a) / step;
+            curve.AddCubic(t as f64, a, v, (3. * slope - 2. * v - w) / step, (v + w - 2. * slope) / (step * step))?;
+        }
+        curve.End(duration as f64, end)?;
+
+        Ok(curve)
+    }
+}
+
 impl Thumbs {
+    pub fn spread(&self, origins: &[(isize, Rect)], spring: smooth_motion::Spring) -> Result<usize> {
+        let Some(tree) = self.tree.as_ref() else { return Ok(0) };
+        let mut count = 0;
+        unsafe {
+            for pic in &self.shown {
+                let Some(page) = &pic.page else { continue };
+                let Some((_, from)) = origins.iter().find(|(h, _)| *h == pic.source) else { continue };
+                let matrix = tree.dev.CreateMatrixTransform()?;
+                let scale = spring_curve(tree, 1., pic.k, spring)?;
+                matrix.SetMatrixElement(0, 0, &scale)?;
+                matrix.SetMatrixElement(1, 1, &scale)?;
+                matrix.SetMatrixElement(2, 0, &spring_curve(tree, from.x, pic.fills.x, spring)?)?;
+                matrix.SetMatrixElement(2, 1, &spring_curve(tree, from.y, pic.fills.y, spring)?)?;
+                page.SetTransform(&matrix)?;
+                count += 1;
+            }
+            tree.dev.Commit()?;
+        }
+        Ok(count)
+    }
     pub fn spring_in(&mut self, center: (f32, f32), start: f32, spring: smooth_motion::Spring) -> Result<()> {
         let Some(tree) = self.tree() else { return Ok(()) };
         unsafe {
             let transform = tree.dev.CreateScaleTransform()?;
             transform.SetCenterX2(center.0)?;
             transform.SetCenterY2(center.1)?;
-            let curve = tree.dev.CreateAnimation()?;
-            let duration = spring.settle(0.0005);
-            let step = duration / 40.;
-            for i in 0..40 {
-                let t = i as f32 * step;
-                let (a, v) = spring.sample(start, 0., 1., t);
-                let (b, w) = spring.sample(start, 0., 1., t + step);
-                let slope = (b - a) / step;
-                curve.AddCubic(t as f64, a, v, (3. * slope - 2. * v - w) / step, (v + w - 2. * slope) / (step * step))?;
-            }
-            curve.End(duration as f64, 1.)?;
+            let curve = spring_curve(tree, start, 1., spring)?;
             transform.SetScaleX(&curve)?;
             transform.SetScaleY(&curve)?;
             tree.host.SetTransform(&transform)?;

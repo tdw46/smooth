@@ -176,6 +176,9 @@ impl Motion {
         self.spring(15.0, 0.78)
     }
 
+    pub fn overview(&self) -> Option<Spring> {
+        self.spring(std::f32::consts::TAU / 0.36, 0.80)
+    }
     pub fn switcher(&self) -> Option<Spring> {
         self.spring(21.0, 0.73)
     }

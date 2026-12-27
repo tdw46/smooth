@@ -1,0 +1,213 @@
+use crate::desktops::Snapshot;
+use crate::state::*;
+use crate::ui::*;
+use smooth_core::{rect, Rect};
+
+pub fn example(wins: &[smooth_platform::wins::Win]) -> Snapshot {
+    let frames = [
+        rect(40., 80., 1100., 770.),
+        rect(1140., 65., 705., 732.),
+        rect(1270., 790., 676., 438.),
+        rect(60., 880., 760., 480.),
+        rect(360., 220., 470., 565.),
+        rect(855., 890., 380., 460.),
+        rect(1200., 580., 950., 660.),
+    ];
+    Snapshot {
+        current: 1,
+        desktops: vec![(1, "Studio".into()), (2, "Design".into()), (3, "Development".into())],
+        frames: wins.iter().enumerate().map(|(i, w)| (w.hwnd, frames[i % frames.len()], 1)).chain([(0, frames[1], 2), (0, frames[0], 3), (0, frames[4], 3)]).collect(),
+    }
+}
+
+fn desktop_strip(ui: &mut Ui, mut row: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let model = &st.mission;
+    let data = &model.data;
+    let count = data.desktops.len();
+    if count == 0 {
+        return;
+    }
+    let capacity = (((row.w - 110.) / 154.).floor() as usize).max(1);
+    let visible = count.min(capacity);
+    let first = model.offset.min(count - visible);
+    let pitch = ((row.w - 100.) / visible as f32).clamp(48., 192.);
+    let h = (pitch * 0.52).min(row.h - 36.);
+    row = row.center(pitch * visible as f32 + 54., h + 36.);
+    if first > 0 {
+        ui.icon_button(rect(row.x - 34., row.y + h / 2. - 16., 32., 32.), g::LEFT, "Previous desktops", Act::ScrollDesktops(-1));
+    }
+    let extent = data.frames.iter().fold((0f32, 0f32, 1f32, 1f32), |(x, y, w, h), (_, r, _)| (x.min(r.x), y.min(r.y), w.max(r.right()), h.max(r.bottom())));
+    for i in first..first + visible {
+        let (id, _) = data.desktops[i];
+        let selected = id == data.current;
+        let title = data.label(i);
+        let r = rect(row.x + (i - first) as f32 * pitch + 6., row.y, pitch - 12., h);
+        let hue = [0x8465d1, 0xe0718b, 0x287da9, 0x299880][i % 4];
+        let color = smooth_core::color::rgb(hue).mix(c.accent, 0.23);
+        ui.p.fill_gradient(r, 12., &[(0., color.alpha(0.86)), (1., color.mix(smooth_core::color::rgb(0x141829), 0.7))], false);
+        let a = r.inset(8., 7.);
+        let k = (a.w / (extent.2 - extent.0)).min(a.h / (extent.3 - extent.1));
+        let bounds = a.center((extent.2 - extent.0) * k, (extent.3 - extent.1) * k);
+        for (_, f, _) in data.frames.iter().filter(|(_, _, desk)| *desk == id).rev().take(25) {
+            let tile = rect(bounds.x + (f.x - extent.0) * k, bounds.y + (f.y - extent.1) * k, f.w * k, f.h * k);
+            if tile.w > 3. && tile.h > 3. {
+                ui.p.fill(tile, 2., color.mix(c.text, 0.42).alpha(0.94));
+                ui.p.stroke(tile, 2., 0.7, c.text.alpha(0.45));
+            }
+        }
+        if selected {
+            ui.p.stroke(r.inset(-3., -3.), 15., 2.5, c.accent);
+        }
+        let spot = ui.spot(r, &title, 12., Act::Desktop(id));
+        spot.role = Role::Radio(selected);
+        spot.alt = Act::NameDesktop(id);
+        let mut label = rect(r.x, r.bottom() + 5., r.w, 28.);
+        if model.editing.as_ref().is_some_and(|x| x.0 == id) && st.field == Some(Field::Desktop) {
+            ui.p.fill(label, 8., c.card);
+            ui.p.stroke(label, 8., 1.4, c.accent);
+            let text = label.inset(6., 1.);
+            ui.spot(label, "Desktop name", 8., Act::Field(Field::Desktop));
+            ui.edit(text, Field::Desktop, "Desktop name", 13.);
+        } else {
+            ui.icon_button(label.cut_right(25.), g::EDIT, "Rename desktop", Act::NameDesktop(id));
+            ui.center(&title, label, 12.5, if selected { 600 } else { 400 }, if selected { c.text } else { c.dim });
+            ui.spot(label, &title, 7., Act::Desktop(id)).alt = Act::NameDesktop(id);
+        }
+    }
+    let x = row.right() - 43.;
+    let add = rect(x, row.y + h / 2. - 18., 36., 36.);
+    ui.p.fill(add, 18., c.card);
+    ui.icon_button(add, g::ADD, "New desktop", Act::CreateDesktop);
+    if first + visible < count {
+        ui.icon_button(rect(row.right() + 2., row.y + h / 2. - 16., 32., 32.), g::RIGHT, "More desktops", Act::ScrollDesktops(1));
+    }
+}
+
+pub fn draw(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut area = ui.p.area().inset(20., 16.);
+    let row = area.cut_top((area.h * 0.22).clamp(82., 142.));
+    desktop_strip(ui, row);
+    let data = &st.mission.data;
+    area.cut_top(18.);
+    if st.mission.error {
+        ui.center("Windows could not apply that change", area.cut_top(24.), 13., 500, c.text);
+    }
+    let frames: Vec<_> = st.wins.iter().map(|w| data.frames.iter().find(|f| f.0 == w.hwnd).map_or(rect(0., 0., 960., 640.), |f| f.1)).collect();
+    if frames.is_empty() {
+        ui.empty(area, g::WINDOW, "No windows", "");
+        return;
+    }
+    let slots = overview_targets(&frames, area.inset(4., 14.), 34.);
+    for (w, slot) in st.wins.iter().zip(slots) {
+        let head = 25f32.min(slot.h * 0.26);
+        let width = slot.w * (slot.h - head) / slot.h;
+        let r = rect(slot.cx() - width / 2., slot.y, width, slot.h - head);
+        ui.p.fill(r, 10., c.card);
+        ui.p.stroke(r, 10., 1., c.dim.alpha(0.18));
+        let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
+        let app = IconRef::App(id);
+        if r.w > 42. && r.h > 42. {
+            ui.picture(&app, r.center(36., 36.));
+        }
+        if r.w > 4. && r.h > 4. {
+            ui.out.thumbs.push((w.hwnd, r));
+        }
+        if head >= 17. && slot.w > 38. {
+            let mut title = rect(slot.x, r.bottom() + 2., slot.w, head - 2.);
+            ui.picture(&app, title.cut_left(24.).center(16., 16.));
+            ui.text(&w.title, title, 12., 500, c.text);
+        }
+        ui.spot(slot, &w.title, 10., Act::MissionWindow(w.hwnd, w.pid));
+    }
+}
+
+fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect> {
+    struct Row<'a> {
+        windows: &'a [usize],
+        width: f32,
+        height: f32,
+    }
+
+    let n = frames.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let width = (area.w).max(1.0);
+    let height = (area.h).max(1.0);
+    let frame_width = |i: usize| frames[i].w.max(1.);
+    let frame_height = |i: usize| frames[i].h.max(1.);
+    let mut order: Vec<_> = (0..n).collect();
+    order.sort_by_key(|&i| frames[i].cy() as i64);
+
+    let mut best_rows = Vec::new();
+    let mut best_scale = 0.0;
+    let mut best_gap = 0.0;
+    for row_count in 1..=n {
+        let columns = n.div_ceil(row_count);
+        let gap = preferred_gap.min(width * 0.45 / columns.saturating_sub(1).max(1) as f32).min(height * 0.45 / row_count.saturating_sub(1).max(1) as f32);
+        let mut remaining = order.as_slice();
+        let rows: Vec<_> = (0..row_count)
+            .map(|row| {
+                let count = n / row_count + usize::from(row < n % row_count);
+                let (windows, rest) = remaining.split_at(count);
+                remaining = rest;
+                Row { windows, width: windows.iter().map(|&i| frame_width(i)).sum(), height: windows.iter().map(|&i| frame_height(i)).fold(0.0, f32::max) }
+            })
+            .collect();
+        let total_height: f32 = rows.iter().map(|row| row.height).sum();
+        let mut scale = 0.86_f32.min((height - gap * (row_count - 1) as f32) / total_height);
+        for row in &rows {
+            scale = scale.min((width - gap * (row.windows.len() - 1) as f32) / row.width);
+        }
+        if scale > best_scale * 1.02 {
+            best_rows = rows;
+            best_scale = scale;
+            best_gap = gap;
+        }
+    }
+
+    let stack_height = best_rows.iter().map(|row| row.height * best_scale).sum::<f32>() + best_gap * (best_rows.len() - 1) as f32;
+    let mut y = area.y + (height - stack_height) / 2.0;
+    let mut targets = vec![Rect::default(); n];
+    for row in best_rows {
+        let row_width = row.width * best_scale + best_gap * (row.windows.len() - 1) as f32;
+        let row_height = row.height * best_scale;
+        let mut x = area.x + (width - row_width) / 2.0;
+        let mut windows = row.windows.to_vec();
+        windows.sort_by_key(|&i| frames[i].cx() as i64);
+        for i in windows {
+            let window_width = frame_width(i) * best_scale;
+            let window_height = frame_height(i) * best_scale;
+            let top = y + (row_height - window_height) / 2.0;
+            targets[i] = rect(x, top, window_width, window_height);
+            x += window_width + best_gap;
+        }
+        y += row_height + best_gap;
+    }
+    targets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn spread_keeps_relative_sizes_and_never_overlaps() {
+        let area = rect(20., 130., 1260., 680.);
+        assert!(overview_targets(&[], area, 34.).is_empty());
+        for n in 1..=64 {
+            let frames: Vec<_> = (0..n).map(|i| rect((i % 4) as f32 * 50. - 200., i as f32 * 60., 320. + (i % 7) as f32 * 164., 410. + (i % 5) as f32 * 121.)).collect();
+            let slots = overview_targets(&frames, area, 34.);
+            let scale = slots[0].w / frames[0].w;
+            assert!(scale > 0. && scale <= 0.861);
+            for (i, s) in slots.iter().enumerate() {
+                assert!((s.w / frames[i].w - scale).abs() < 0.001 && (s.h / frames[i].h - scale).abs() < 0.001);
+                assert!(s.x >= area.x - 0.01 && s.y >= area.y - 0.01 && s.right() <= area.right() + 0.01 && s.bottom() <= area.bottom() + 0.01);
+                for t in &slots[..i] {
+                    assert!(s.x >= t.right() || s.y >= t.bottom() || t.x >= s.right() || t.y >= s.bottom());
+                }
+            }
+        }
+    }
+}

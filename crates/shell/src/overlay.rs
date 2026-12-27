@@ -63,7 +63,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Overview)
 }
 
 /// How much of the bar a screen shows.
@@ -443,6 +443,7 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
+        let opening = panel.as_ref().is_some_and(|p| p.what == What::Overview) && !self.sheet.as_ref().is_some_and(|s| s.what == What::Overview);
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -473,7 +474,9 @@ impl Overlay {
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let center = (at.0 * self.scale, at.1 * self.scale);
-                    if let Some(spring) = motion.switcher().filter(|_| p.what == What::Switcher) {
+                    if let Some(spring) = motion.overview().filter(|_| p.what == What::Overview) {
+                        s.glass.spring_in(center, 0.965, spring, motion.content_out())?;
+                    } else if let Some(spring) = motion.switcher().filter(|_| p.what == What::Switcher) {
                         let start = 0.80;
                         let _ = self.thumbs.spring_in(center, start, spring);
                         s.glass.spring_in(center, start, spring, motion.content_out())?;
@@ -484,7 +487,7 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    if s.what == What::Switcher {
+                    if matches!(s.what, What::Switcher | What::Overview) {
                         self.thumbs.reset_scale();
                     }
                     s.glass.pop_out(motion.popover().mul_f32(0.8))?;
@@ -494,7 +497,24 @@ impl Overlay {
             }
         }
         self.drag_surface(st, motion, shown.cargo.as_ref(), shown.destination, dirty)?;
-        if self.cargo.is_none() {
+        if opening {
+            self.thumbs_at = None;
+            self.thumbs_for.clear();
+            self.thumbs.reset_scale();
+            let list = self.wanted_pictures();
+            self.thumbs.show(&list, 9. * self.scale);
+            if let Some(spring) = motion.overview() {
+                let origins: Vec<_> = st
+                    .mission
+                    .data
+                    .frames
+                    .iter()
+                    .filter(|(h, _, _)| st.wins.iter().any(|w| w.hwnd == *h && !w.minimized && w.monitor == self.m.id))
+                    .map(|(h, r, _)| (*h, r.offset(-(self.m.x as f32), -(self.m.y as f32))))
+                    .collect();
+                let _ = self.thumbs.spread(&origins, spring);
+            }
+        } else if self.cargo.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
@@ -1159,6 +1179,45 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a signed-in Windows desktop and shared DWM thumbnails"]
+    fn native_mission_spread() {
+        use smooth_platform::util;
+        use windows::core::w;
+        use windows::Win32::System::WinRT::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+        };
+        win::register().unwrap();
+        let m = util::monitors().remove(0);
+        let gfx = Gfx::new().unwrap();
+        let mut st = crate::render::demo(true, None, None);
+        let sample =
+            unsafe { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!("Overview preview"), WS_OVERLAPPEDWINDOW, -12000, -12000, 640, 420, None, None, None, None).unwrap() };
+        unsafe {
+            let _ = ShowWindow(sample, SW_SHOWNOACTIVATE);
+        }
+        let h = util::id(sample);
+        st.wins.truncate(1);
+        st.wins[0].hwnd = h;
+        st.wins[0].monitor = m.id;
+        st.wins[0].minimized = false;
+        st.mission.data = crate::views::mission::example(&st.wins);
+        let shown = Shown { panel: Some(Panel { what: What::Overview, monitor: m.id, from: Rect::default() }), ..Default::default() };
+        let motion = Motion::default();
+        let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
+        overlay.restyle(&st, motion, false, None).unwrap();
+        overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+        let sheet = overlay.sheet.as_ref().unwrap();
+        assert_eq!(sheet.page.out.thumbs.len(), 1);
+        assert_eq!(sheet.page.out.spots.iter().filter(|s| matches!(s.act, Act::NameDesktop(_))).count(), 3);
+        assert_eq!(overlay.thumbs.spread(&[(h, rect(180., 80., 640., 420.))], motion.overview().unwrap()).unwrap(), 1);
+        overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+        assert!(overlay.sheet.is_none());
+        win::destroy(h);
+    }
     #[test]
     #[ignore = "requires a signed-in Windows desktop"]
     fn switcher_reopens_during_its_spring() {

@@ -154,6 +154,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Home
         }
+        "mission" => {
+            st.mission.data = crate::views::mission::example(&st.wins);
+            What::Overview
+        }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {

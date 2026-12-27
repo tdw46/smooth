@@ -1,0 +1,19 @@
+# Mission Control for Smooth
+
+Turn on **Win+Tab** under Settings → Shortcuts. Press Win+Tab to open the overview on the display under the pointer. Press it again or press Escape to return. The toggle starts off on new installations. Turning it off restores Windows Task View. Alt+Tab remains independent.
+
+- Click a window to activate it. The overview groups windows from the current desktop across displays. On the opening display, available live previews spring from the windows’ original positions. Minimized or unavailable previews retain an app icon.
+- Click a desktop in the top strip to switch. The small maps depict window positions. Select **+** to create and switch to a new desktop. Windows Task View remains the place to delete or reorder desktops.
+- Select the pencil next to a name or right-click a desktop to edit it. F2 edits the active desktop. Enter saves to Windows. Escape cancels. The name is reread from Windows. An external rename during editing cancels the conflicting write.
+- Drag a preview onto another desktop to move the window. Windows can restrict elevated, pinned and protected windows.
+- Use Tab or the arrow keys and Enter for keyboard navigation. The spring follows Smooth’s animation settings and Windows reduced motion.
+
+## Implementation and verification
+
+The native provider uses [winvd 0.0.49](https://docs.rs/winvd/0.0.49/winvd/) on Windows 11 from build 26100.2605. The Windows desktop interfaces are undocumented and may change. The shortcut is gated on a successful native read and disabled in trial or game mode. A background thread reads desktop IDs, names and window positions on entry, after actions and periodically while the overview is open. The strip keeps Windows order and uses stable IDs. No desktop registry writes or separate workspace database are involved.
+
+Run the workspace tests and Clippy. The ignored tests named `native_desktop_snapshot` and `native_mission_spread` require an interactive Windows session. The optional `native_temporary_desktop_round_trip` test creates a desktop, verifies a rename on a separate thread and removes only the empty desktop it created. Run that test alone when desktop changes are acceptable. The `--render mission example.png` command uses sample titles and placeholders in place of private window contents.
+
+## Attribution
+
+The window arrangement and motion are adapted from [WacOS Mission Control](https://github.com/renzyxreal/WacOS/blob/a3b23a4c0bf41bf5ab3d21323777216c496dc336/rust-teste/shell/src/missioncontrol.rs) by renzyxx, copyright 2026, under separate permission for this GPL-3.0-only port. The permission applies to this port. The [WacOS source license](https://github.com/renzyxreal/WacOS/blob/a3b23a4c0bf41bf5ab3d21323777216c496dc336/LICENSE) still governs the original project. Smooth supplies the compositor, input handling, text fields and artwork.
