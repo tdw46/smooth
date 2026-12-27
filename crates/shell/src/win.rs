@@ -90,6 +90,9 @@ fn real_window_glides_to_a_zone() {
         let to = wins::landing(h, x, y, Some((false, 60))).unwrap();
         let drag = Cargo { win: h, at: (x, y), grip: (40., 30.), home: Default::default(), to: Some(to) };
         overlay.haul(&st, Motion::default(), Some(&drag), 0).unwrap();
+        if frames == 0 && st.look.transparency {
+            overlay.check_snap_glass();
+        }
         let (handle, from, goal) = wins::Movable::begin(h, &to).unwrap();
         let mut last = from;
         assert!(Glide::start(&mut active, h, &to, Motion::default()));
@@ -536,6 +539,10 @@ pub fn tooltip_host(owner: isize, x: i32, y: i32, w: i32, h: i32) -> Result<isiz
         Ok(id(host))
     }
 }
+pub fn behind(h: isize, overlay: isize) -> Result<()> {
+    unsafe { SetWindowPos(hwnd(h), Some(hwnd(overlay)), 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) }
+}
+
 pub fn visible(h: isize, on: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });

@@ -12,6 +12,7 @@ name = "smooth"
 path = "src/main.rs"
 
 [dependencies]
+rf-glass = { path = "../../vendor/rf-glass" }
 smooth-core.workspace = true
 smooth-motion.workspace = true
 smooth-compose.workspace = true
