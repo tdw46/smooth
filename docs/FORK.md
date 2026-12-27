@@ -1,0 +1,34 @@
+# Reviewing and running the fork
+
+The installed evaluation build comes from **main**. Keep feature branches small enough to propose independently against [upstream](https://github.com/fursonek/smooth). New feature work starts with `git fetch upstream main`, then `git switch --no-track -c feature/name upstream/main`. For a dependent change, record the prerequisite branch and compare against its tip.
+
+## Review index
+
+| Branch | What to review | Check |
+| --- | --- | --- |
+| [Switcher spring](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/alt-tab-spring) | Centered glass and thumbnail motion | Cycle quickly, release, repeat with reduced motion |
+| [Task close controls](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/task-close-controls) | × in Alt+Tab and usage lists, guarded actions and tooltips | Use disposable apps, include a stale PID and Explorer |
+| [File integration](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/rustyfiles-integration) | Optional file routing, icon, settings and shell coordination | Test with and without the companion |
+| [Window management](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/window-management) | Title bar and preview snapping, size recovery, tiling | Test maximized and normal drags across display seams |
+| integration/liquid-snap | Stacked on the combined fork, includes [rf-glass](../vendor/rf-glass/README.md) | Check glass and compositor fallback |
+| plan/refract and plan/native-desktop-overview | [Milestones](REFRACT-PLAN.md) and [desktop overview](NATIVE-DESKTOP-OVERVIEW.md) | Design only |
+| maintenance/eval-main | Fork build and installation workflow | Keep separate from upstream feature proposals |
+
+## Evaluation cycle
+
+From a clean main checkout in PowerShell, run the following after reviewing the local branch tips. Use the branch names you want to integrate. Omit FeatureBranch to reevaluate the current main. Omit Install for a build and isolated trial only.
+
+```powershell
+git switch main
+.\scripts\Evaluate-Main.ps1 -FeatureBranch feature/alt-tab-spring,feature/task-close-controls -Install
+```
+
+The script merges the supplied local branches, runs formatting checks, Clippy and tests, builds release, and opens one isolated trial. An unresolved merge stops the run for manual review. Failed checks leave the local merge available for correction and keep the installed binary unchanged. Installation requires an existing Smooth installation. It saves the previous executable alongside the installed copy, runs Smooth’s installer and verifies the hash and process. The local evaluation.json records the installed revision and SHA-256. Use the printed backup path with `--install` for rollback.
+
+Review the merged diff and push only approved refs. The script does not fetch, publish, open pull requests or monitor remote commits. Existing GitHub CI checks main on pushes when Actions is enabled. Keep upstream automatic binary updates disabled on the evaluation machine to retain fork features.
+
+Run the following compositor check separately in a signed-in session.
+
+```powershell
+cargo test --locked --profile fast -p smooth-shell switcher_reopens_during_its_spring -- --ignored
+```
