@@ -1,9 +1,10 @@
 # Mission Control for Smooth
 
-Turn on **Win+Tab** under Settings → Shortcuts. Press Win+Tab to open the overview on the display under the pointer. Press it again or press Escape to return. The toggle starts off on new installations. Turning it off restores Windows Task View. Alt+Tab remains independent.
+Turn on **Win+Tab** under Settings → Shortcuts. Press Win+Tab to open the overview across displays. Press it again, click empty wallpaper or press Escape to return. The toggle starts off on new installations. Turning it off restores Windows Task View and Windows desktop shortcuts. Alt+Tab remains independent.
 
-- Click a window to activate it. The overview groups windows from the current desktop across displays. On the opening display, available live previews spring from the windows’ original positions. Minimized or unavailable previews retain an app icon.
-- Click a desktop in the top strip to switch. The small maps depict window positions. Select **+** to create and switch to a new desktop. Windows Task View remains the place to delete or reorder desktops.
+- Click a window to activate it. Each display uses its full area. Live previews spring from their original positions and back on dismissal. Windows retain their native placement. Minimized or unavailable previews retain an app icon.
+- Click a desktop at the top to switch, or use Win+Ctrl+Left/Right with Mission Control enabled. Outgoing previews recede, the wallpaper crossfades and incoming previews spring into place. Select **+** to create and switch to a new desktop. Windows Task View remains the place to delete or reorder desktops.
+- Desktop previews use Windows wallpaper paths, miniature windows and app icons. When no separate picture is available, they share the monitor wallpaper. Windows can withhold previews of protected or off-desktop apps. The wallpaper uses a gradual blur in the top fifth, a fill crop and a static image for animated wallpapers. Switches initiated by external apps or Windows Task View use the system transition.
 - Select the pencil next to a name or right-click a desktop to edit it. F2 edits the active desktop. Enter saves to Windows. Escape cancels. The name is reread from Windows. An external rename during editing cancels the conflicting write.
 - Drag a preview onto another desktop to move the window. Windows can restrict elevated, pinned and protected windows.
 - Use Tab or the arrow keys and Enter for keyboard navigation. The spring follows Smooth’s animation settings and Windows reduced motion.
