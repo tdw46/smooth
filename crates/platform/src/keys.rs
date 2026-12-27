@@ -24,8 +24,8 @@ pub enum Key {
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
-    /// Alt+Tab pressed; true goes backwards.
     Overview,
+    /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
     SwitchDone,
