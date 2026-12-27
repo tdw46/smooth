@@ -576,10 +576,12 @@ impl Overlay {
         self.thumbs_for.clear();
         let now = Instant::now();
         let origins: Vec<_> = st
-            .wins
+            .mission
+            .data
+            .frames
             .iter()
-            .filter(|w| !w.minimized && w.monitor == self.m.id)
-            .filter_map(|w| st.mission.data.frames.iter().find(|(h, _, _)| *h == w.hwnd).map(|(h, r, _)| (*h, r.offset(-(self.m.x as f32), -(self.m.y as f32)))))
+            .filter(|(h, _, _)| st.wins.iter().any(|w| w.hwnd == *h && !w.minimized && w.monitor == self.m.id))
+            .map(|(h, r, _)| (*h, r.offset(-(self.m.x as f32), -(self.m.y as f32))))
             .collect();
         let spring = motion.overview();
         let progress = match (self.started, spring) {
@@ -593,7 +595,7 @@ impl Overlay {
             if let Some(s) = spring.filter(|_| !another) {
                 let way = if let Some(f) = transit {
                     self.thumbs.clear();
-                    self.thumbs.show(&origins, 8. * self.scale);
+                    self.thumbs.show(&origins.iter().rev().copied().collect::<Vec<_>>(), 8. * self.scale);
                     Travel::Arrive(f.direction * self.m.w as f32 * 0.18)
                 } else {
                     Travel::Return(progress)
@@ -621,7 +623,7 @@ impl Overlay {
                 }
                 if f.direct {
                     self.thumbs.clear();
-                    self.thumbs.show(&origins, 8. * self.scale);
+                    self.thumbs.show(&origins.iter().rev().copied().collect::<Vec<_>>(), 8. * self.scale);
                 }
                 if let Some(s) = spring {
                     let x = f.direction * self.m.w as f32 * 0.18;

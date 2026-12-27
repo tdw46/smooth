@@ -38,6 +38,12 @@ impl Tree {
             .ok()
         }
     }
+    fn raise(&self, page: &IDCompositionVisual2) -> Result<()> {
+        unsafe {
+            self.host.RemoveVisual(page)?;
+            self.host.AddVisual(page, false, None)
+        }
+    }
     fn valid(&self) -> bool {
         unsafe {
             match self.dev.cast::<IDCompositionDevice>() {
@@ -117,14 +123,31 @@ pub enum Travel {
     Arrive(f32),
 }
 
+fn moving_layers(origins: &[(isize, Rect)], pictures: &[Pic]) -> Vec<(usize, Rect)> {
+    origins
+        .iter()
+        .rev()
+        .filter_map(|(h, home)| {
+            let (i, _) = pictures.iter().enumerate().filter(|(_, p)| p.source == *h).max_by(|(_, a), (_, b)| a.at.y.total_cmp(&b.at.y))?;
+            Some((i, *home))
+        })
+        .collect()
+}
+
 impl Thumbs {
     pub fn travel(&self, origins: &[(isize, Rect)], spring: smooth_motion::Spring, way: Travel) -> Result<usize> {
         let Some(tree) = self.tree.as_ref() else { return Ok(0) };
         let mut count = 0;
+        let mut homes = vec![None; self.shown.len()];
+        for (index, home) in moving_layers(origins, &self.shown) {
+            homes[index] = Some(home);
+            if let Some(page) = &self.shown[index].page {
+                tree.raise(page)?;
+            }
+        }
         unsafe {
-            for pic in &self.shown {
+            for (pic, original) in self.shown.iter().zip(homes) {
                 let Some(page) = &pic.page else { continue };
-                let original = origins.iter().find(|(h, _)| *h == pic.source).filter(|_| !self.shown.iter().any(|p| p.source == pic.source && p.at.y > pic.at.y)).map(|v| v.1);
                 let current = pic.fills;
                 let home = original.unwrap_or(current);
                 let interpolate = |t: f32| (1. + (pic.k - 1.) * t, home.x + (current.x - home.x) * t, home.y + (current.y - home.y) * t);
@@ -237,12 +260,23 @@ impl Thumbs {
     }
     fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
         let mut old = std::mem::take(&mut self.shown);
+        let mut reordering = false;
         for (source, at) in list {
             // Starting over makes it blink, so one that has only moved is moved. Rounding to whole
             // pixels may have changed its size by one.
             let same = |p: &Pic| p.source == *source && (p.at.w - at.w).abs() < 1.5 && (p.at.h - at.h).abs() < 1.5;
-            let pic = match old.iter().position(same) {
-                Some(i) => Some(old.remove(i).moved(*at)),
+            let found = old.iter().position(same);
+            reordering |= found != Some(0);
+            let pic = match found {
+                Some(i) => {
+                    let p = old.remove(i);
+                    if reordering && p.page.as_ref().zip(self.tree.as_ref()).is_some_and(|(v, t)| t.raise(v).is_err()) {
+                        self.drop_pic(p);
+                        self.add(*source, *at, radius, rounded)
+                    } else {
+                        Some(p.moved(*at))
+                    }
+                }
                 None => self.add(*source, *at, radius, rounded),
             };
             self.shown.extend(pic);
@@ -326,6 +360,9 @@ impl Thumbs {
 
 impl Pic {
     fn moved(mut self, at: Rect) -> Pic {
+        if self.at == at {
+            return self;
+        }
         self.fills = self.fills.offset(at.x - self.at.x, at.y - self.at.y);
         self.at = at;
         self.put();
@@ -381,6 +418,20 @@ impl Drop for Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_stacks_by_native_depth_even_when_reusing_previews() {
+        let pic = |source, y| Pic { source, at: rect(0., y, 120., 80.), fills: Rect::default(), k: 1., id: 0, page: None };
+        let pages = [pic(10, 8.), pic(20, 8.), pic(20, 200.), pic(30, 200.), pic(10, 200.)];
+        let stack = |ids: &[isize]| {
+            let order = ids.iter().map(|&h| (h, Rect::default())).collect::<Vec<_>>();
+            moving_layers(&order, &pages).into_iter().map(|v| v.0).collect::<Vec<_>>()
+        };
+        assert_eq!(stack(&[10, 20, 30]), [3, 2, 4]);
+        assert_eq!(stack(&[20, 10, 30]), [3, 4, 2]);
+        assert_eq!(stack(&[30, 99, 10]), [4, 3]);
+        assert!(stack(&[]).is_empty());
+    }
 
     #[test]
     fn commit_failure_rebuilds_once_then_falls_back_to_plain() {
