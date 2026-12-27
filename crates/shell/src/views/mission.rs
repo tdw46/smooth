@@ -21,20 +21,41 @@ pub fn example(wins: &[smooth_platform::wins::Win]) -> Snapshot {
     }
 }
 
-fn desktop_strip(ui: &mut Ui, mut row: Rect) {
+pub struct Picker {
+    row: Rect,
+    pitch: f32,
+    visible: usize,
+    h: f32,
+    windows: Rect,
+    pub fade: (f32, f32),
+}
+
+impl Picker {
+    pub fn new(screen: Rect, count: usize) -> Self {
+        let mut windows = screen.inset(20., 16.);
+        let row = windows.cut_top((windows.h * 0.178).clamp(82., 162.));
+        windows.cut_top(18.);
+        let capacity = (((row.w - 110.) / 154.).floor() as usize).max(1);
+        let visible = count.min(capacity);
+        let pitch = ((row.w - 100.) / visible.max(1) as f32).clamp(48., 214.);
+        let h = (pitch * 0.52).min(row.h - 36.).max(0.);
+        let row = row.center(pitch * visible as f32 + 54., h + 36.);
+        let fraction = |y: f32| ((y - screen.y) / screen.h.max(1.)).clamp(0., 1.);
+        let fade = (fraction(row.y + h), fraction(row.bottom() + 10.));
+        Self { row, pitch, visible, h, windows, fade }
+    }
+}
+
+fn desktop_strip(ui: &mut Ui, picker: &Picker) {
     let (st, c) = (ui.st, ui.c);
     let model = &st.mission;
     let data = &model.data;
     let count = data.desktops.len();
-    if count == 0 {
+    let Picker { row, pitch, visible, h, .. } = *picker;
+    if visible == 0 {
         return;
     }
-    let capacity = (((row.w - 110.) / 154.).floor() as usize).max(1);
-    let visible = count.min(capacity);
     let first = model.offset.min(count - visible);
-    let pitch = ((row.w - 100.) / visible as f32).clamp(48., 214.);
-    let h = (pitch * 0.52).min(row.h - 36.);
-    row = row.center(pitch * visible as f32 + 54., h + 36.);
     if first > 0 {
         ui.icon_button(rect(row.x - 34., row.y + h / 2. - 16., 32., 32.), g::LEFT, "Previous desktops", Act::ScrollDesktops(-1));
     }
@@ -106,16 +127,22 @@ fn desktop_strip(ui: &mut Ui, mut row: Rect) {
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let mut area = ui.p.area().inset(20., 16.);
+    let picker = Picker::new(ui.p.area(), st.mission.data.desktops.len());
+    let mut area = picker.windows;
+    let (edge, clear) = picker.fade;
     let shade = smooth_core::color::rgb(if c.text.r > 0.5 { 0x090b16 } else { 0xf8f9ff });
-    ui.p.fill_gradient(ui.p.area(), 0., &[(0., shade.alpha(0.48)), (0.16, shade.alpha(0.31)), (0.23, shade.alpha(0.04)), (1., shade.alpha(0.07))], false);
-    let row = area.cut_top((area.h * 0.178).clamp(82., 162.));
+    let fade = clear - edge;
+    ui.p.fill_gradient(
+        ui.p.area(),
+        0.,
+        &[(0., shade.alpha(0.38)), (edge, shade.alpha(0.32)), (edge + fade * 0.25, shade.alpha(0.29)), (clear - fade * 0.25, shade.alpha(0.09)), (clear, shade.alpha(0.06)), (1., shade.alpha(0.07))],
+        false,
+    );
     let strip = ui.out.thumbs.len();
-    desktop_strip(ui, row);
+    desktop_strip(ui, &picker);
     ui.out.thumbs[strip..].reverse();
     let windows = ui.out.thumbs.len();
     let data = &st.mission.data;
-    area.cut_top(18.);
     if st.mission.error {
         ui.center("Windows could not apply that change", area.cut_top(24.), 13., 500, c.text);
     }
@@ -124,7 +151,7 @@ pub fn draw(ui: &mut Ui) {
     if frames.is_empty() {
         return;
     }
-    let slots = overview_targets(&frames, area.inset(10., 16.), 38.);
+    let slots = spread(&frames, area);
     for ((w, slot), f) in local.iter().zip(slots).zip(&frames) {
         let head = 29f32.min(slot.h * 0.26);
         let k = ((slot.h - head) / f.h).min(slot.w / f.w);
@@ -156,11 +183,25 @@ pub fn draw(ui: &mut Ui) {
     ui.out.thumbs[windows..].reverse();
 }
 
+fn spread(frames: &[Rect], area: Rect) -> Vec<Rect> {
+    overview_targets(frames, area.inset(area.w * 0.036, area.h * 0.052), 26.)
+}
+
+fn stagger(index: usize, count: usize) -> f32 {
+    if count < 2 {
+        0.
+    } else {
+        [-1., 1., -0.52, 0.68, -0.81, 0.43][index % 6]
+    }
+}
+
 fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect> {
     struct Row<'a> {
         windows: &'a [usize],
         width: f32,
         height: f32,
+        rise: f32,
+        sway: f32,
     }
 
     let n = frames.len();
@@ -186,13 +227,23 @@ fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect
                 let count = n / row_count + usize::from(row < n % row_count);
                 let (windows, rest) = remaining.split_at(count);
                 remaining = rest;
-                Row { windows, width: windows.iter().map(|&i| frame_width(i)).sum(), height: windows.iter().map(|&i| frame_height(i)).fold(0.0, f32::max) }
+                let width: f32 = windows.iter().map(|&i| frame_width(i)).sum();
+                let height = windows.iter().map(|&i| frame_height(i)).fold(0.0, f32::max);
+                let rise = if count == 1 {
+                    0.
+                } else if row_count == 1 {
+                    height * 0.20
+                } else {
+                    height * 0.105
+                };
+                let sway = if row_count == 1 { 0. } else { width / count as f32 * if count == 1 { 0.18 } else { 0.13 } };
+                Row { windows, width, height, rise, sway }
             })
             .collect();
-        let total_height: f32 = rows.iter().map(|row| row.height).sum();
+        let total_height: f32 = rows.iter().map(|row| row.height + 2. * row.rise).sum();
         let mut scale = 0.86_f32.min((height - gap * (row_count - 1) as f32) / total_height);
         for row in &rows {
-            scale = scale.min((width - gap * (row.windows.len() - 1) as f32) / row.width);
+            scale = scale.min((width - gap * (row.windows.len() - 1) as f32) / (row.width + 2. * row.sway));
         }
         if scale > best_scale * 1.02 {
             best_rows = rows;
@@ -201,23 +252,33 @@ fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect
         }
     }
 
-    let stack_height = best_rows.iter().map(|row| row.height * best_scale).sum::<f32>() + best_gap * (best_rows.len() - 1) as f32;
-    let mut y = area.y + (height - stack_height) / 2.0;
+    let mut y = 0.;
     let mut targets = vec![Rect::default(); n];
-    for row in best_rows {
-        let row_width = row.width * best_scale + best_gap * (row.windows.len() - 1) as f32;
-        let row_height = row.height * best_scale;
-        let mut x = area.x + (width - row_width) / 2.0;
+    for (index, row) in best_rows.iter().enumerate() {
+        let count = row.windows.len();
+        let row_width = row.width * best_scale + best_gap * (count - 1) as f32;
+        let row_height = (row.height + 2. * row.rise) * best_scale;
+        let mut x = (width - row_width) / 2.0 + stagger(index, best_rows.len()) * row.sway * best_scale;
         let mut windows = row.windows.to_vec();
         windows.sort_by_key(|&i| frames[i].cx() as i64);
-        for i in windows {
+        for (column, i) in windows.into_iter().enumerate() {
             let window_width = frame_width(i) * best_scale;
             let window_height = frame_height(i) * best_scale;
-            let top = y + (row_height - window_height) / 2.0;
+            let drift = stagger(column, count) * (row.rise * best_scale + (row.height * best_scale - window_height) * 0.32);
+            let top = y + (row_height - window_height) / 2.0 + if index % 2 == 0 { drift } else { -drift };
             targets[i] = rect(x, top, window_width, window_height);
             x += window_width + best_gap;
         }
         y += row_height + best_gap;
+    }
+    let left = targets.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
+    let top = targets.iter().map(|r| r.y).fold(f32::INFINITY, f32::min);
+    let right = targets.iter().map(Rect::right).fold(f32::NEG_INFINITY, f32::max);
+    let bottom = targets.iter().map(Rect::bottom).fold(f32::NEG_INFINITY, f32::max);
+    let dx = area.cx() - (left + right) * 0.5;
+    let dy = area.cy() - (top + bottom) * 0.5;
+    for slot in &mut targets {
+        *slot = slot.offset(dx, dy);
     }
     targets
 }
@@ -225,6 +286,31 @@ fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spread_is_centered_and_staggered_even_for_matching_windows() {
+        for (w, h) in [(1920., 1080.), (2752., 1152.), (900., 1600.)] {
+            let picker = Picker::new(rect(0., 0., w, h), 3);
+            assert!((picker.fade.0 * h - picker.row.y - picker.h).abs() < 0.01);
+            assert!(picker.fade.1 * h > picker.row.bottom() && picker.fade.1 * h < picker.windows.y);
+            let area = picker.windows;
+            for n in 1..=20 {
+                let frames = vec![rect(0., 0., 1280., 800.); n];
+                let slots = spread(&frames, area);
+                assert_eq!(slots, spread(&frames, area));
+                assert_eq!(slots.len(), n);
+                let mut bounds = slots[0];
+                for s in &slots[1..] {
+                    let (x, y) = (bounds.x.min(s.x), bounds.y.min(s.y));
+                    bounds = rect(x, y, bounds.right().max(s.right()) - x, bounds.bottom().max(s.bottom()) - y);
+                }
+                assert!((area.cx() - bounds.cx()).abs() < 0.01 && (area.cy() - bounds.cy()).abs() < 0.01);
+                if n > 1 {
+                    assert!(bounds.w > slots[0].w * 1.1 && bounds.h > slots[0].h * 1.1);
+                }
+            }
+        }
+    }
+
     #[test]
     fn spread_keeps_relative_sizes_and_never_overlaps() {
         let area = rect(20., 130., 1260., 680.);

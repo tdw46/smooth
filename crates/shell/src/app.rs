@@ -1365,7 +1365,7 @@ impl App {
     pub fn take_over(&mut self) {
         if self.st.cfg.general.mission_control && !self.run.trial {
             if self.st.mission.tx.is_none() {
-                self.st.mission.tx = crate::desktops::start(self.link.clone());
+                self.st.mission.tx = crate::desktops::start(self.link.clone(), self.st.cfg.general.size.factor());
             }
         } else {
             self.st.mission = Default::default();
@@ -1755,7 +1755,7 @@ impl App {
                 }
                 self.st.mission.error = false;
                 self.st.mission.offset = self.st.mission.data.active_index().saturating_sub(1);
-                self.request_desktop(crate::desktops::Request::Watch(true));
+                self.request_desktop(crate::desktops::Request::Watch(true, self.st.cfg.general.size.factor()));
             }
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());

@@ -60,6 +60,11 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
+        if name == "mission" {
+            if let Some(count) = val("windows").and_then(|s| s.parse().ok()) {
+                st.wins.truncate(count);
+            }
+        }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
@@ -149,9 +154,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "mission" => {
             st.mission.data = crate::views::mission::example(&st.wins);
             if let Some(b) = &st.wallpaper {
-                let mut p = Pixels { w: b.w, h: b.h, bgra: b.bgra.clone() };
+                let source = Pixels { w: b.w, h: b.h, bgra: b.bgra.clone() };
+                let mut p = os::wallpaper::crop(&source, 1920, 1080);
                 st.mission.walls.insert((1, 0), b.clone());
-                crate::desktops::frost_top(&mut p);
+                let picker = views::mission::Picker::new(rect(0., 0., 1920., 1080.), st.mission.data.desktops.len());
+                crate::desktops::frost_top(&mut p, picker.fade);
                 st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
             }
             What::Overview

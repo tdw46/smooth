@@ -1,9 +1,9 @@
 use crate::app::{App, Tick};
 use crate::jobs::{Link, Msg};
 use crate::state::{Field, What};
-use crate::views::topic;
+use crate::views::{mission::Picker, topic};
 use smooth_compose::Bitmap;
-use smooth_core::Rect;
+use smooth_core::{rect, Rect};
 use smooth_platform::{image::Pixels, wallpaper};
 use smooth_platform::{util, wins};
 use std::sync::mpsc::{channel, Sender};
@@ -57,8 +57,10 @@ pub struct Transfer {
 
 type Pictures = HashMap<(u128, isize), Pixels>;
 
-pub fn frost_top(p: &mut Pixels) {
-    let height = p.h.div_ceil(5);
+pub fn frost_top(p: &mut Pixels, (edge, clear): (f32, f32)) {
+    let height = (p.h as f32 * clear).ceil().min(p.h as f32) as u32;
+    let edge = p.h as f32 * edge;
+    let falloff = (height as f32 - edge).max(1.);
     let stride = p.w as usize * 4;
     if stride == 0 || height == 0 {
         return;
@@ -66,7 +68,7 @@ pub fn frost_top(p: &mut Pixels) {
     let mut fog = Pixels { w: p.w, h: height, bgra: p.bgra[..stride * height as usize].to_vec() };
     fog.blur((p.w as usize / 96).clamp(4, 26));
     for (y, row) in fog.bgra.chunks_exact(stride).enumerate() {
-        let t = 1. - y as f32 / height as f32;
+        let t = ((height as f32 - y as f32) / falloff).min(1.);
         let weight = (256. * t * t * (3. - 2. * t)) as u32;
         for (x, &v) in row.iter().enumerate() {
             let c = &mut p.bgra[y * stride + x];
@@ -96,10 +98,11 @@ impl Model {
     }
 }
 
-fn backgrounds(ids: &[u128], previous: &mut HashMap<Slot, String>) -> Option<Backgrounds> {
+fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, String>) -> Option<Backgrounds> {
     use wallpaper::Picture;
     let monitors = util::monitors();
     let mut sources = Vec::new();
+    let mut bands = HashMap::new();
     let paths: Vec<_> = ids
         .iter()
         .filter_map(|&id| {
@@ -110,6 +113,9 @@ fn backgrounds(ids: &[u128], previous: &mut HashMap<Slot, String>) -> Option<Bac
     let area = monitors.iter().map(|m| m.w as f32 * m.h as f32).sum::<f32>() * paths.len() as f32;
     let budget = (12_000_000. / area.max(1.)).sqrt().min(1.);
     for m in monitors {
+        let scale = m.scale * size_factor;
+        let screen = rect(0., 0., m.w as f32 / scale, m.h as f32 / scale);
+        bands.insert(m.id, Picker::new(screen, ids.len()).fade);
         let source = wallpaper::current(m.x + m.w / 2, m.y + m.h / 2);
         let k = (2048. / m.w.max(m.h) as f32).min(1.);
         let size = |scale: f32| ((m.w as f32 * scale).round().max(1.) as u32, (m.h as f32 * scale).round().max(1.) as u32);
@@ -126,7 +132,7 @@ fn backgrounds(ids: &[u128], previous: &mut HashMap<Slot, String>) -> Option<Bac
     let mut files = HashMap::<String, Vec<(Slot, u32, u32)>>::new();
     for (slot, src, (w, h)) in sources {
         let key = match &src {
-            Picture::File(path) => format!("{w}/{h}/{path}/{:?}", std::fs::metadata(path).and_then(|m| m.modified()).ok()),
+            Picture::File(path) => format!("{w}/{h}/{path}/{:?}/{:?}", std::fs::metadata(path).and_then(|m| m.modified()).ok(), bands.get(&slot.1)),
             Picture::Colour(r, g, b) => format!("{w}/{h}/{r}/{g}/{b}"),
         };
         if previous.get(&slot) != Some(&key) {
@@ -152,8 +158,8 @@ fn backgrounds(ids: &[u128], previous: &mut HashMap<Slot, String>) -> Option<Bac
         };
         for (slot, w, h) in jobs {
             let mut p = wallpaper::crop(&image, w, h);
-            if slot.1 != 0 {
-                frost_top(&mut p);
+            if let Some(&band) = bands.get(&slot.1) {
+                frost_top(&mut p, band);
             }
             changed.insert(slot, p);
         }
@@ -162,13 +168,13 @@ fn backgrounds(ids: &[u128], previous: &mut HashMap<Slot, String>) -> Option<Bac
     Some(Backgrounds { slots, changed })
 }
 
-fn wallpaper_worker(link: Link) -> Sender<Vec<u128>> {
-    let (tx, rx) = channel::<Vec<u128>>();
+fn wallpaper_worker(link: Link) -> Sender<(Vec<u128>, f32)> {
+    let (tx, rx) = channel::<(Vec<u128>, f32)>();
     util::thread("desktop-backgrounds", move || {
         let mut previous = HashMap::new();
-        while let Ok(ids) = rx.recv() {
-            let ids = rx.try_iter().last().unwrap_or(ids);
-            if let Some(update) = backgrounds(&ids, &mut previous) {
+        while let Ok(job) = rx.recv() {
+            let (ids, size) = rx.try_iter().last().unwrap_or(job);
+            if let Some(update) = backgrounds(&ids, size, &mut previous) {
                 link.send(Msg::DesktopBackgrounds(update));
             }
         }
@@ -177,7 +183,7 @@ fn wallpaper_worker(link: Link) -> Sender<Vec<u128>> {
 }
 
 pub enum Request {
-    Watch(bool),
+    Watch(bool, f32),
     Step(isize),
     Switch(u128),
     Create,
@@ -228,7 +234,7 @@ fn snapshot(windows: bool) -> Option<Snapshot> {
 fn apply(command: Request) -> Option<()> {
     let by_id = |id| winvd::get_desktop(GUID::from_u128(id));
     match command {
-        Request::Watch(_) | Request::Step(_) => return Some(()),
+        Request::Watch(..) | Request::Step(_) => return Some(()),
         Request::Switch(id) => winvd::switch_desktop(by_id(id)).ok()?,
         Request::Create => {
             let d = winvd::create_desktop().ok()?;
@@ -258,7 +264,7 @@ fn apply(command: Request) -> Option<()> {
     Some(())
 }
 
-pub fn start(link: Link) -> Option<Sender<Request>> {
+pub fn start(link: Link, size_factor: f32) -> Option<Sender<Request>> {
     let (tx, rx) = channel();
     std::thread::Builder::new()
         .name("desktop-overview".into())
@@ -269,11 +275,13 @@ pub fn start(link: Link) -> Option<Sender<Request>> {
             }
             let images = wallpaper_worker(link.clone());
             let mut watching = false;
-            let mut command = Request::Watch(false);
+            let mut size = size_factor;
+            let mut command = Request::Watch(false, size);
             loop {
                 let step = if let Request::Step(n) = command { Some(n) } else { None };
-                let action = !matches!(command, Request::Watch(_) | Request::Step(_));
-                if let Request::Watch(show) = &command {
+                let action = !matches!(command, Request::Watch(..) | Request::Step(_));
+                if let Request::Watch(show, factor) = &command {
+                    size = *factor;
                     watching = *show;
                 }
                 let switched = matches!(command, Request::Switch(_) | Request::Create);
@@ -284,13 +292,13 @@ pub fn start(link: Link) -> Option<Sender<Request>> {
                 let data = snapshot(true);
                 let retry = data.is_none();
                 if let Some(s) = data.as_ref().filter(|_| step.is_none() && !switched) {
-                    let _ = images.send(s.desktops.iter().map(|d| d.0).collect());
+                    let _ = images.send((s.desktops.iter().map(|d| d.0).collect(), size));
                 }
                 link.send(Msg::Desktops(Reply { data, action, failed, switched, step }));
                 command = if watching || retry {
                     match rx.recv_timeout(if retry { Duration::from_secs(15) } else { Duration::from_millis(850) }) {
                         Ok(next) => next,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Request::Watch(watching),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Request::Watch(watching, size),
                         Err(_) => break,
                     }
                 } else {
@@ -370,7 +378,7 @@ impl App {
         self.shown.cargo = None;
         self.st.mission.editing = None;
         self.st.drafts.remove(&Field::Desktop);
-        self.request_desktop(Request::Watch(false));
+        self.request_desktop(Request::Watch(false, self.st.cfg.general.size.factor()));
     }
     pub fn request_desktop(&mut self, action: Request) {
         if self.st.mission.tx.as_ref().is_none_or(|tx| tx.send(action).is_err()) {
@@ -459,12 +467,19 @@ mod tests {
 
     #[test]
     fn only_the_picker_band_is_frosted() {
-        let mut p = Pixels { w: 96, h: 100, bgra: [0, 0, 0, 255, 255, 255, 255, 255].repeat(4800) };
-        let before = p.clone();
-        frost_top(&mut p);
-        assert_ne!(p.bgra[0], 0);
-        assert!(p.bgra[19 * 384] < p.bgra[0]);
-        assert_eq!(p.bgra[20 * 384..], before.bgra[20 * 384..]);
+        for (w, h, scale, count) in [(3440, 1440, 1.25, 3), (1350, 2400, 1.5, 3), (1280, 720, 1., 7)] {
+            let picker = Picker::new(rect(0., 0., w as f32 / scale, h as f32 / scale), count);
+            let mut p = Pixels { w: 96, h, bgra: [0, 0, 0, 255, 255, 255, 255, 255].repeat(48 * h as usize) };
+            let before = p.clone();
+            frost_top(&mut p, picker.fade);
+            let edge = (picker.fade.0 * h as f32).floor() as usize;
+            let end = (picker.fade.1 * h as f32).ceil() as usize;
+            assert_ne!(p.bgra[0], 0);
+            assert_eq!(p.bgra[edge * 384], p.bgra[0]);
+            let middle = p.bgra[(edge + end) / 2 * 384];
+            assert!(middle > 0 && middle < p.bgra[0]);
+            assert_eq!(p.bgra[end * 384..], before.bgra[end * 384..]);
+        }
     }
     #[test]
     fn ids_survive_reordering() {
@@ -503,7 +518,7 @@ mod tests {
         let data = snapshot(true).unwrap();
         let ids: Vec<_> = data.desktops.iter().map(|d| d.0).collect();
         let mut key = HashMap::new();
-        let walls = backgrounds(&ids, &mut key).unwrap();
+        let walls = backgrounds(&ids, 1., &mut key).unwrap();
         let monitors = util::monitors();
         assert!(monitors.iter().all(|m| walls.changed.contains_key(&(0, m.id))));
         for &id in &ids {
@@ -511,7 +526,7 @@ mod tests {
                 assert!(monitors.iter().all(|m| walls.changed.contains_key(&(id, m.id))));
             }
         }
-        assert!(backgrounds(&ids, &mut key).is_none());
+        assert!(backgrounds(&ids, 1., &mut key).is_none());
         assert_eq!(data.desktops.iter().filter(|d| d.0 == data.current).count(), 1);
         assert!(!data.frames.is_empty());
         for (id, name) in &data.desktops {
