@@ -11,6 +11,31 @@ use windows::Win32::System::Threading::*;
 /// What a program that has panicked ends with.
 pub const PANIC: u32 = 101;
 
+pub fn follow_files(pid: u32) -> bool {
+    let Some(exe) = crate::files() else { return false };
+    let Ok(parent) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else { return false };
+    if !util::process_path(pid).is_some_and(|path| path.eq_ignore_ascii_case(&exe.to_string_lossy())) || !taskbar::explorer_bars().is_empty() {
+        unsafe {
+            let _ = CloseHandle(parent);
+        }
+        return false;
+    }
+    let raw = parent.0 as usize;
+    std::thread::Builder::new()
+        .name("files-guardian".into())
+        .spawn(move || unsafe {
+            let handle = HANDLE(raw as _);
+            WaitForSingleObject(handle, INFINITE);
+            let _ = CloseHandle(handle);
+            if crate::win::there() {
+                let _ = crate::win::call(crate::win::Call::Quit);
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            std::process::exit(0);
+        })
+        .is_ok()
+}
+
 fn spawn(how: &str, pid: u32) {
     if let Ok(exe) = std::env::current_exe() {
         // Its own process group, so closing a console does not take it along.

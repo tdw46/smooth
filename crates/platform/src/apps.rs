@@ -381,6 +381,9 @@ pub fn taskbar_pins() -> Vec<Shortcut> {
         }
         at += 5 + n;
     }
+    if let Some(exe) = crate::util::file_manager() {
+        smooth_core::tasks::file_manager_pin(&mut out, exe.to_string_lossy().into_owned());
+    }
     out
 }
 fn pin(list: &[u8]) -> Option<Shortcut> {

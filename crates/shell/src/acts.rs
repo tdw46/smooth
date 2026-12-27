@@ -411,6 +411,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::FileSettings(page) => {
+                if let Some(exe) = crate::files() {
+                    let _ = std::process::Command::new(exe).arg(format!("--settings={page}")).spawn();
+                }
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

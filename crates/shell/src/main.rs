@@ -56,7 +56,15 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" | "--settings" => run(first == "--try", first == "--settings"),
+        "--shell-companion" => {
+            let pid = arg(1).parse().unwrap_or(0);
+            if !guard::follow_files(pid) {
+                std::process::exit(2);
+            }
+            COMPANION.store(true, std::sync::atomic::Ordering::Relaxed);
+            run(false, false);
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -85,9 +93,34 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+static COMPANION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn companion() -> bool {
+    COMPANION.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn is_files(path: &str) -> bool {
+    const SUFFIX: &str = r"\rustyfiles\current\rustyfiles.exe";
+    path.get(path.len().saturating_sub(SUFFIX.len())..).is_some_and(|tail| tail.eq_ignore_ascii_case(SUFFIX))
+}
+
+#[test]
+fn installed_file_browser_has_its_own_switcher_icon() {
+    assert!(is_files(r"C:\Programs\Rustyfiles\current\RustyFiles.exe"));
+    assert!(!is_files(r"C:\Other\rustyfiles.exe"));
+    assert!(!is_files("Explorer"));
+}
+
+pub fn files() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Programs\rustyfiles\current");
+    let exe = dir.join("rustyfiles.exe");
+    (exe.is_file() && dir.join("smooth-companion").is_file()).then_some(exe)
+}
+
+fn run(trial: bool, settings: bool) {
     let since = Instant::now();
     while !guard::alone() {
+        if companion() || (!settings && win::guarded()) {
+            return;
+        }
         // The other copy may be about to end. Then this one takes its place.
         match win::call(win::Call::Show) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
@@ -98,7 +131,7 @@ fn run(trial: bool) {
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
-    if !trial {
+    if !trial && !companion() {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
         guard::start();
@@ -112,12 +145,16 @@ fn run(trial: bool) {
     match std::panic::catch_unwind(|| app::start(how)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
-            taskbar::give_back(PATIENCE);
+            if !companion() {
+                taskbar::give_back(PATIENCE);
+            }
             install::failed(&e);
             std::process::exit(1);
         }
         Err(_) => {
-            taskbar::give_back(PATIENCE);
+            if !companion() {
+                taskbar::give_back(PATIENCE);
+            }
             std::process::exit(guard::PANIC as i32);
         }
     }

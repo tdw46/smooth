@@ -13,6 +13,10 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 
+## Optional rustyfiles integration
+
+Smooth detects the companion build when its marker is next to the installed file manager. The General page links to file and glass settings. Registering rustyfiles for folders also routes the Explorer pin and file locations there. Existing custom pins and icons take precedence. Shell mode remains opt-in and uses the companion’s recovery controls.
+
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub

@@ -281,13 +281,16 @@ impl Overlay {
     }
 
     /// Keep maximised windows off the bar.
+    pub fn band_height(&self) -> i32 {
+        (layout::STRIP * self.scale).round() as i32
+    }
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
             self.strip = None;
             self.strip_at = None;
             return;
         }
-        let height = (layout::STRIP * self.scale).round() as i32;
+        let height = self.band_height();
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
         self.strip_at = Some(Instant::now());
     }

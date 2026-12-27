@@ -257,8 +257,19 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
+pub(crate) fn file_manager() -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Programs\rustyfiles\current\rustyfiles.exe");
+    let command = reg_text(HKEY_CURRENT_USER, r"Software\Classes\Folder\shell\open\command", "")?;
+    (command.eq_ignore_ascii_case(&format!("\"{}\" \"%1\"", path.display())) && path.is_file()).then_some(path)
+}
+
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
+    if let Some(exe) = file_manager() {
+        if std::process::Command::new(exe).arg("--select").arg(path).spawn().is_ok() {
+            return;
+        }
+    }
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 

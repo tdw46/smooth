@@ -127,8 +127,39 @@ fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
 
+thread_local! {
+    static BANDS: RefCell<Vec<(i32,i32,i32)>> = const {RefCell::new(Vec::new())};
+    static LOOK: Cell<usize> = const {Cell::new(0)};
+}
+pub fn bands(data: Vec<(i32, i32, i32)>) {
+    BANDS.with(|b| b.replace(data));
+}
+pub fn look(dark: bool, c: smooth_core::color::Color, tint: f32) {
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as usize;
+    LOOK.set((1usize << 33) | ((dark as usize) << 32) | (byte(tint) << 24) | (byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b));
+}
+pub fn guarded() -> bool {
+    unsafe {
+        let Ok(host) = FindWindowW(HOST, &home()) else { return false };
+        let mut reply = 0;
+        SendMessageTimeoutW(host, WM_APP + 521, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut reply)).0 != 0 && reply & 0xff2000 == 0x532000
+    }
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        if m == WM_APP + 521 {
+            return BANDS.with(|b| {
+                let b = b.borrow();
+                if b.is_empty() {
+                    return LRESULT(0);
+                }
+                let band = b.iter().find(|(x, y, _)| *x == w.0 as i32 && *y == l.0 as i32).map_or(0, |v| v.2);
+                LRESULT(0x530000 | ((crate::companion() as isize) << 13) | band as isize)
+            });
+        }
+        if m == WM_APP + 522 {
+            return LRESULT(LOOK.get() as isize);
+        }
         let me = id(h);
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
         let screen = |x: i32, y: i32| {
