@@ -13,6 +13,8 @@ Turn on **Win+Tab** under Settings → Shortcuts. Press Win+Tab to open the over
 
 The native provider uses [winvd 0.0.49](https://docs.rs/winvd/0.0.49/winvd/) on Windows 11 from build 26100.2605. The Windows desktop interfaces are undocumented and may change. The shortcut is gated on a successful native read and disabled in trial or game mode. A background thread reads desktop IDs, names and window positions on entry, after actions and periodically while the overview is open. The strip keeps Windows order and uses stable IDs. No desktop registry writes or separate workspace database are involved.
 
+A separate worker prepares monitor-sized crops keyed by desktop ID and display, sharing each decode across sizes. The additional desktop crops share a 12-megapixel budget. Selecting a desktop starts a two-layer wallpaper blend before Windows switches. The compositor applies each incoming window's starting transform and opacity in the same commit as its preview. The display stays covered through the blend and hands back to Windows as the spring settles.
+
 Run the workspace tests and Clippy. The ignored tests named `native_desktop_snapshot` and `native_mission_spread` require an interactive Windows session. The optional `native_temporary_desktop_round_trip` test creates a desktop, verifies a rename on a separate thread and removes only the empty desktop it created. Run that test alone when desktop changes are acceptable. The `--render mission example.png` command uses sample titles and placeholders in place of private window contents.
 
 ## Attribution

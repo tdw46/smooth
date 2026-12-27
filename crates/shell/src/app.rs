@@ -621,6 +621,10 @@ impl App {
             Tick::DesktopFlight => self.fly_desktop(),
             Tick::RetireOverview => {
                 if self.panel() != Some(&What::Overview) {
+                    if let Some(deadline) = self.screens.iter().filter(|s| s.overview_only).filter_map(Overlay::returning_until).max().filter(|d| *d > Instant::now()) {
+                        self.later(Tick::RetireOverview, deadline.saturating_duration_since(Instant::now()).as_millis() as u64 + 1);
+                        return;
+                    }
                     self.screens.retain(|s| !s.overview_only);
                     if self.screen(self.st.monitor).is_none() {
                         self.st.monitor = self.st.main;
@@ -969,6 +973,12 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Desktops(reply) => self.desktop_reply(reply),
+            Msg::DesktopBackgrounds(update) => {
+                st.mission.update_walls(update);
+                if self.panel() == Some(&What::Overview) {
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;

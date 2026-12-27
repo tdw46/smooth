@@ -481,6 +481,14 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
 }
 
 pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    opacity(v, from, to, time, delay, ease)
+}
+
+pub fn crossfade(v: &impl Interface, from: f32, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    opacity(v, Some(from), to, time, delay, |c| c.CreateCubicBezierEasingFunction(Vector2 { X: 0.42, Y: 0. }, Vector2 { X: 0.58, Y: 1. }))
+}
+
+fn opacity(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration, curve: fn(&Compositor) -> Result<CubicBezierEasingFunction>) -> Result<()> {
     let v: Visual = v.cast()?;
     if time.is_zero() {
         v.SetOpacity(to)?;
@@ -491,7 +499,7 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
     if let Some(f) = from {
         a.InsertKeyFrame(0.0, f)?;
     }
-    a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &curve(&c)?)?;
     a.SetDuration(span(time))?;
     if !delay.is_zero() {
         a.SetDelayTime(span(delay))?;
