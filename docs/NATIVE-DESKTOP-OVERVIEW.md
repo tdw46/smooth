@@ -1,6 +1,6 @@
 # Native desktop overview
 
-[Mission Control](MISSION-CONTROL.md) is available under Settings → Shortcuts → Win+Tab. The first port uses the WacOS arrangement on a single overview surface with all current-desktop windows. The top strip reads the Windows desktop order and names. The roadmap below tracks verification and follow-up work.
+[Mission Control](MISSION-CONTROL.md) is available under Settings → Shortcuts → Win+Tab. The WacOS layout now spans the full area of each display. Live previews spring out and back on their home displays. The top strip reads Windows desktop order, names, wallpaper paths and window assignments. The roadmap below tracks verification and follow-up work.
 
 ## Current implementation
 
