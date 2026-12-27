@@ -57,6 +57,8 @@ its file is, or uninstalls it.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
+An × in Alt+Tab ends the app, including other windows in its group. Explorer uses normal window close. The Delete key still closes an individual window. Memory and Processor target the processes in the displayed row. A click is canceled if the row changes during the press. Screen Time only offers End task for running apps. Ending a task can discard unsaved work.
+
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)

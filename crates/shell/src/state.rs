@@ -43,7 +43,7 @@ pub enum What {
     Carried(isize),
     Snap(smooth_core::layout::Zone),
     Menu(Menu),
-    Tip(String),
+    Tip(String, bool),
     Settings(Page),
     Welcome(u8),
 }
@@ -170,6 +170,7 @@ pub enum Act {
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
+    EndSample(String, Vec<(u32, u64)>),
     EndProcess(u32),
     Window(isize),
     ShowDesktop,

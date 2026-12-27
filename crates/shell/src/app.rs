@@ -1465,6 +1465,15 @@ impl App {
         st.attention.retain(|h| owner.contains_key(h));
         self.snap_sizes.retain(&list);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if !self.switch_all.is_empty() {
+            let selected = st.switch.get(st.selected).copied();
+            self.switch_all.retain(|h| st.owner.contains_key(h));
+            st.switch.retain(|h| st.owner.contains_key(h));
+            st.selected = selected.and_then(|h| st.switch.iter().position(|w| *w == h)).unwrap_or_else(|| st.selected.min(st.switch.len().saturating_sub(1)));
+            if self.switch_all.is_empty() {
+                self.end_switch(true);
+            }
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {

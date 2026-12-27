@@ -111,12 +111,24 @@ impl App {
                 }
             }
             Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id) && wins::pid(util::hwnd(w.hwnd)) == w.pid).map(|w| w.pid).collect();
                 pids.sort_unstable();
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
+                self.after(Tick::Windows, 100);
                 if failed > 0 {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
+                }
+            }
+            Act::EndSample(exe, members) => {
+                if !self.st.top.iter().any(|p| p.exe == exe && p.members == members && p.can_end()) {
+                    return;
+                }
+                let failed = members.into_iter().filter(|&(pid, started)| !wins::end_sample(pid, started)).count();
+                self.after(Tick::Stats, 150);
+                self.after(Tick::Windows, 100);
+                if failed > 0 {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
                 }
             }
             Act::EndProcess(pid) => {

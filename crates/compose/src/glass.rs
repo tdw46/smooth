@@ -290,6 +290,10 @@ impl Glass {
         line.SetStrokeBrush(&rim)
     }
 
+    pub fn show_shadow(&self, visible: bool) -> Result<()> {
+        self.shadow.SetIsVisible(visible)
+    }
+
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;

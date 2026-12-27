@@ -27,6 +27,7 @@ pub enum Grab {
         slot: Slot,
         place: Place,
         label: String,
+        target: Option<TaskTarget>,
         button: Button,
         x: f32,
         y: f32,
@@ -41,6 +42,22 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+}
+
+#[derive(PartialEq)]
+pub enum TaskTarget {
+    App(String),
+    Sample(String, Vec<(u32, u64)>),
+    Window(isize),
+}
+
+fn task_target(act: &Act) -> Option<TaskTarget> {
+    match act {
+        Act::EndTask(id) => Some(TaskTarget::App(id.clone())),
+        Act::EndSample(exe, members) => Some(TaskTarget::Sample(exe.clone(), members.clone())),
+        Act::CloseWindow(h) => Some(TaskTarget::Window(*h)),
+        _ => None,
+    }
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -345,7 +362,7 @@ impl App {
             if self.soft {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            self.shown.tip = Some(Panel { what: What::Tip(t, task_target(&s.act).is_some()), monitor: mon, from: r });
             self.dirty |= topic::VIEW;
         }
     }
@@ -407,7 +424,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), target: task_target(&spot.act), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
     }
@@ -445,13 +462,13 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, target, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label {
+                if hit != Some((slot, Some(place))) || spot.label != label || task_target(&spot.act) != target {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
@@ -1148,7 +1165,7 @@ impl App {
             self.open(What::Switcher, Some(self.here()), None);
         }
     }
-    fn end_switch(&mut self, back: bool) {
+    pub(crate) fn end_switch(&mut self, back: bool) {
         if self.panel() == Some(&What::Switcher) {
             self.close(back);
         } else {
@@ -1201,8 +1218,9 @@ impl App {
     fn go_switcher(&mut self, dy: f32) {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
-        let Some(here) = s.page.out.spots.get(self.st.selected).map(|s| s.r) else { return };
-        let best = s.page.out.spots.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
+        let mut cards = s.page.out.spots.iter().filter(|s| matches!(s.act, Act::Window(_)));
+        let Some(here) = cards.clone().nth(self.st.selected).map(|s| s.r) else { return };
+        let best = cards.by_ref().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
             let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
             d(&a.1.r).total_cmp(&d(&b.1.r))
         });
@@ -1298,7 +1316,7 @@ impl App {
         let Some(s) = self.screens.iter().find(|s| s.m.id == id) else { return };
         let (ux, uy) = s.point(x - s.m.x, y - s.m.y);
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
-        self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
+        self.shown.picker = Some(Panel { what: What::Tip(text, false), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
     }
 }
@@ -1339,6 +1357,15 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_rows_cancel_a_task_click() {
+        let row = |pid, born| task_target(&Act::EndSample("App".into(), vec![(pid, born)]));
+        assert!(row(42, 10) == row(42, 10));
+        assert!(row(42, 10) != row(42, 11));
+        assert!(row(42, 10) != row(48, 10));
+        assert!(task_target(&Act::CloseWindow(1)) != task_target(&Act::Window(1)));
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

@@ -35,8 +35,20 @@ pub struct Stats {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
     pub exe: String,
+    pub members: Vec<(u32, u64)>,
     pub cpu: f32,
     pub memory: u64,
+}
+
+impl Process {
+    pub fn can_end(&self) -> bool {
+        let exe = self.exe.to_ascii_lowercase();
+        !self.members.is_empty()
+            && self.members.iter().all(|&(pid, created)| pid > 4 && pid != std::process::id() && created != 0)
+            && !exe.ends_with("\\explorer.exe")
+            && !exe.contains("\\windows\\system32\\")
+            && !exe.contains("\\windows\\syswow64\\")
+    }
 }
 
 #[derive(Default)]
@@ -116,7 +128,7 @@ impl Sampler {
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
+        let mut by_exe: HashMap<String, Process> = HashMap::new();
         let mut seen = HashMap::with_capacity(self.per_process.len());
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
@@ -139,9 +151,10 @@ impl Sampler {
                     let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
                     seen.insert(pid, (created, used));
                     if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
-                        entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
+                        let entry = by_exe.entry(exe).or_insert_with_key(|key| Process { exe: key.clone(), members: Vec::new(), cpu: 0., memory: 0 });
+                        entry.members.push((pid, created));
+                        entry.cpu += cpu;
+                        entry.memory += c.PrivateUsage as u64;
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -151,7 +164,7 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
+        let mut out: Vec<Process> = by_exe.into_values().collect();
         if by_memory {
             out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         } else {
@@ -235,6 +248,20 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn task_action_checks_the_sample_before_ending_a_process() {
+        use std::os::windows::{io::AsRawHandle, process::CommandExt};
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(std::env::var_os("ComSpec").unwrap()).args(["/d", "/q"]).stdin(Stdio::piped()).stdout(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap();
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        unsafe { GetProcessTimes(HANDLE(child.as_raw_handle()), &mut a, &mut b, &mut k, &mut u).unwrap() };
+        let born = ft(a);
+        assert!(!crate::wins::end_sample(child.id(), born + 1));
+        assert!(child.try_wait().unwrap().is_none());
+        assert!(crate::wins::end_sample(child.id(), born));
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);
