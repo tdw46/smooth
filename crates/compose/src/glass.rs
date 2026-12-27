@@ -410,6 +410,13 @@ impl Glass {
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
         zoom(&self.root, Some(0.93), 1.0, time)
     }
+    pub fn spring_in(&self, center: (f32, f32), start: f32, spring: Spring, time: Duration) -> Result<()> {
+        self.show()?;
+        self.root.SetCenterPoint(Vector3 { X: center.0, Y: center.1, Z: 0.0 })?;
+        fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
+        scale(&self.root, Some(start), 1.0, Some(spring), Duration::ZERO)
+    }
+
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();

@@ -175,6 +175,10 @@ impl Motion {
     pub fn panel(&self) -> Option<Spring> {
         self.spring(15.0, 0.78)
     }
+
+    pub fn switcher(&self) -> Option<Spring> {
+        self.spring(21.0, 0.73)
+    }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
@@ -295,6 +299,7 @@ mod tests {
     fn reduced_motion_is_instant() {
         let m = Motion { reduced: true, ..Default::default() };
         assert!(m.panel().is_none() && m.content_in().is_zero());
+        assert!(m.switcher().is_none());
         let mut a = Animated::new(0.0);
         a.go(Instant::now(), 5.0, m.panel());
         assert_eq!(a.value(Instant::now()), 5.0);
@@ -312,6 +317,7 @@ mod tests {
     fn calm_never_overshoots() {
         let m = Motion { style: Style::Calm, ..Default::default() };
         assert_eq!(m.panel().unwrap().overshoot(), 0.0);
+        assert_eq!(m.switcher().unwrap().overshoot(), 0.0);
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
     }

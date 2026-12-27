@@ -92,6 +92,38 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 }
 
 impl Thumbs {
+    pub fn spring_in(&mut self, center: (f32, f32), start: f32, spring: smooth_motion::Spring) -> Result<()> {
+        let Some(tree) = self.tree() else { return Ok(()) };
+        unsafe {
+            let transform = tree.dev.CreateScaleTransform()?;
+            transform.SetCenterX2(center.0)?;
+            transform.SetCenterY2(center.1)?;
+            let curve = tree.dev.CreateAnimation()?;
+            let duration = spring.settle(0.0005);
+            let step = duration / 40.;
+            for i in 0..40 {
+                let t = i as f32 * step;
+                let (a, v) = spring.sample(start, 0., 1., t);
+                let (b, w) = spring.sample(start, 0., 1., t + step);
+                let slope = (b - a) / step;
+                curve.AddCubic(t as f64, a, v, (3. * slope - 2. * v - w) / step, (v + w - 2. * slope) / (step * step))?;
+            }
+            curve.End(duration as f64, 1.)?;
+            transform.SetScaleX(&curve)?;
+            transform.SetScaleY(&curve)?;
+            tree.host.SetTransform(&transform)?;
+            tree.dev.Commit()
+        }
+    }
+
+    pub fn reset_scale(&self) {
+        if let Some(tree) = &self.tree {
+            unsafe {
+                let _ = tree.host.SetTransform2(&Matrix3x2 { M11: 1., M22: 1., ..Default::default() }).and_then(|_| tree.dev.Commit());
+            }
+        }
+    }
+
     pub fn new(win: isize) -> Thumbs {
         Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
     }

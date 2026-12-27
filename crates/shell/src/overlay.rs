@@ -469,12 +469,21 @@ impl Overlay {
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let center = (at.0 * self.scale, at.1 * self.scale);
+                    if let Some(spring) = motion.switcher().filter(|_| p.what == What::Switcher) {
+                        let start = 0.80;
+                        let _ = self.thumbs.spring_in(center, start, spring);
+                        s.glass.spring_in(center, start, spring, motion.content_out())?;
+                    } else {
+                        s.glass.pop_in(center, motion.popover())?;
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
+                    if s.what == What::Switcher {
+                        self.thumbs.reset_scale();
+                    }
                     s.glass.pop_out(motion.popover().mul_f32(0.8))?;
                     self.leaving.push((s, None));
                 }
