@@ -164,6 +164,7 @@ pub struct Overlay {
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<Glass>,
+    optics: Option<SnapOptics>,
     badge: Option<Surface>,
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
@@ -239,6 +240,7 @@ impl Overlay {
             tip: None,
             cargo: None,
             target: None,
+            optics: None,
             badge: None,
             leaving: vec![],
             fading_drags: vec![],
@@ -291,6 +293,7 @@ impl Overlay {
             s.redo(&cx, &self.style)?;
         }
         if let Some(target) = self.target.take() {
+            self.optics = None;
             self.panels.Children()?.Remove(&target.root)?;
         }
         if let Some(b) = &mut self.badge {
@@ -514,6 +517,29 @@ impl Overlay {
         self.drag_surface(st, motion, cargo, None, dirty)
     }
 
+    #[cfg(test)]
+    pub fn check_snap_glass(&mut self) {
+        let started = Instant::now();
+        let mut frames = 0;
+        let mut last = [0.; 5];
+        loop {
+            self.tick(Instant::now());
+            let o = self.optics.as_ref().expect("no glass on snap destination");
+            if last != o.last {
+                last = o.last;
+                frames += 1;
+            }
+            let state = rf_glass::state(o.host);
+            assert!(started.elapsed() < Duration::from_secs(4), "snap optics {state:?}");
+            if o.live && self.target.as_ref().unwrap().settled(Instant::now()) {
+                eprintln!("Liquid Glass running, {frames} distinct boundary frames");
+                assert!(frames > 2);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
     fn drag_surface(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, destination: Option<Landing>, dirty: u32) -> Result<()> {
         if destination.is_none() && cargo.is_none() && self.cargo.is_none() && self.target.is_none() && self.badge.is_none() {
             return Ok(());
@@ -596,6 +622,15 @@ impl Overlay {
                         f.pop_in((to.cx(), to.cy()), motion.popover())?;
                     }
                     f.move_to(Shape { rect: to, radius }, if opening { motion.panel() } else { motion.follow() })?;
+                    if zone.is_some() && st.look.transparency && !matches!(self.style.backdrop, Backdrop::Solid) {
+                        if self.optics.is_none() {
+                            f.snap_optics(false)?;
+                            self.optics = SnapOptics::start(self.show, &self.m, st.pal.dark, f.shape(Instant::now()));
+                        }
+                    } else {
+                        self.optics = None;
+                        f.snap_optics(false)?;
+                    }
                 }
             }
             (None, Some(t)) => {
@@ -967,6 +1002,11 @@ impl Overlay {
         }
         if let Some(f) = &self.target {
             soon(f.tick(now).ok().flatten());
+            if !f.visible() {
+                self.optics = None;
+            } else if let Some(o) = self.optics.as_mut() {
+                soon(o.tick(f, now));
+            }
         }
         let mut tip_finished = false;
         self.leaving.retain_mut(|(s, c)| {
@@ -1021,8 +1061,68 @@ impl Overlay {
     }
 }
 
+struct SnapOptics {
+    host: isize,
+    overlay: isize,
+    dark: bool,
+    live: bool,
+    last: [f32; 5],
+}
+
+impl SnapOptics {
+    fn options(&mut self, shape: Shape) -> rf_glass::GlassOptions {
+        let r = shape.rect;
+        self.last = [r.x, r.y, r.w, r.h, shape.radius];
+        rf_glass::GlassOptions { shape: Some([r.x, r.y, r.w, r.h]), radius_px: Some(shape.radius), cut_corners: true, ..rf_glass::GlassOptions::window(self.dark) }
+    }
+
+    fn start(overlay: isize, m: &Monitor, dark: bool, shape: Shape) -> Option<Self> {
+        let host = win::tooltip_host(0, m.x, m.y, m.w, m.h).ok()?;
+        let mut lens = Self { host, overlay, dark, live: false, last: [0.; 5] };
+        rf_glass::set_look(rf_glass::LookParams { frost: 50., tint: 60., refraction: 100., saturation: 60. });
+        rf_glass::set_liquid(true, false, 100, 60);
+        rf_glass::exclude_from_capture(overlay, true);
+        if !rf_glass::attach_with(host, lens.options(shape)) {
+            return None;
+        }
+        win::behind(host, overlay).ok()?;
+        Some(lens)
+    }
+
+    fn tick(&mut self, f: &Glass, now: Instant) -> Option<Instant> {
+        let state = rf_glass::state(self.host);
+        let live = matches!(state, rf_glass::GlassState::Running);
+        if self.live != live {
+            let _ = f.snap_optics(live);
+            self.live = live;
+        }
+        let last = self.last;
+        let options = self.options(f.shape(now));
+        if self.last != last {
+            rf_glass::set_options(self.host, options);
+        }
+        if !f.settled(now) || matches!(state, rf_glass::GlassState::Starting) {
+            Some(now + Duration::from_millis(8))
+        } else if live {
+            Some(now + Duration::from_millis(180))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for SnapOptics {
+    fn drop(&mut self) {
+        win::visible(self.host, false);
+        rf_glass::detach(self.host);
+        rf_glass::exclude_from_capture(self.overlay, false);
+        win::destroy(self.host);
+    }
+}
+
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.optics = None;
         self.thumbs.clear();
         self.strip = None;
         crate::uia::forget(self.input);

@@ -260,13 +260,17 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    pub fn snap_optics(&self, live: bool) -> Result<()> {
+        self.backdrop.SetIsVisible(!live)
+    }
+
     pub fn snap_style(&self, s: &GlassStyle, p: &Palette, scale: f32) -> Result<()> {
         let c = &self.gfx.compositor;
         let mut pal = *p;
         pal.tint = (p.accent.mix(Color::WHITE, 0.16).alpha(0.28), p.accent.alpha(0.17));
         pal.rim = p.accent;
         self.style(s, &pal)?;
-        self.shadow.SetIsVisible(false)?;
+        self.show_shadow(false)?;
         let frost = || -> Result<()> {
             let behind = c.CreateHostBackdropBrush()?;
             let src = CompositionEffectSourceParameter::Create(h!("zone"))?;
