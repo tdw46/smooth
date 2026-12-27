@@ -487,7 +487,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     p.stroke(r, 18.0, 2.0, st.pal.accent);
                     let (bw, bh) = views::size(st, sh, ctx, x);
                     let badge = r.center(bw, bh);
-                    glass(p, st, badge, views::radius(x, badge.h));
+                    glass(p, st, badge, x);
                     view(p, st, ctx, x, badge);
                 }
                 let all = layout::islands(st, sh, &mut ctx, None);
