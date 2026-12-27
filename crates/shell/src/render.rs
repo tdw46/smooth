@@ -40,6 +40,7 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.cfg.bar.auto_tile = has("tiling");
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -88,6 +89,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "snap-left" => What::Snap(smooth_core::layout::Zone::Left),
+        "snap-corner" => What::Snap(smooth_core::layout::Zone::TopRight),
+        "snap-fill" => What::Snap(smooth_core::layout::Zone::Fill),
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -454,6 +458,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
+        Some(What::Snap(_)) => (1440.0, 810.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -466,7 +471,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
         match list.first() {
-            None => {
+            None | Some(What::Snap(_)) => {
+                if let Some(x @ What::Snap(zone)) = list.first() {
+                    ctx.w = w;
+                    ctx.h = h;
+                    let r = zone.bounds(rect(0.0, 0.0, w, h - layout::STRIP), 8.0);
+                    p.fill(r, 18.0, st.pal.accent.alpha(0.18));
+                    p.stroke(r, 18.0, 2.0, st.pal.accent);
+                    let (bw, bh) = views::size(st, sh, ctx, x);
+                    let badge = r.center(bw, bh);
+                    glass(p, st, badge, views::radius(x, badge.h));
+                    view(p, st, ctx, x, badge);
+                }
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);

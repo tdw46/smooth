@@ -14,6 +14,20 @@ pub mod widgets;
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
+use smooth_core::layout::Zone;
+
+fn zone_label(zone: Zone) -> &'static str {
+    use smooth_core::i18n::tr;
+    match zone {
+        Zone::Left => tr("Left half"),
+        Zone::Right => tr("Right half"),
+        Zone::TopLeft => tr("Top left"),
+        Zone::TopRight => tr("Top right"),
+        Zone::BottomLeft => tr("Bottom left"),
+        Zone::BottomRight => tr("Bottom right"),
+        Zone::Fill => tr("Fill screen"),
+    }
+}
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -65,6 +79,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
+        What::Snap(zone) => zone_label(*zone).into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -97,7 +112,7 @@ pub fn topics(w: &What) -> u32 {
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
-        What::Tip(_) => 0,
+        What::Tip(..) | What::Snap(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -168,6 +183,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
+        What::Snap(zone) => (sh.measure(zone_label(*zone), 14.0, 600, None).0.ceil() + 67.0, 40.0),
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
@@ -189,8 +205,8 @@ pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
-        What::Carried(_) => 15.0,
-        What::Tip(_) => 11.0,
+        What::Carried(_) | What::Snap(_) => 15.0,
+        What::Tip(..) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
@@ -209,6 +225,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
+        What::Snap(zone) => {
+            let mut a = ui.p.area();
+            a.cut_left(16.0);
+            let icon = a.cut_left(24.0).center(24.0, 18.0);
+            ui.p.stroke(icon, 3.0, 1.5, ui.c.accent);
+            ui.p.fill(zone.bounds(icon, 0.0).inset(1.0, 1.0), 1.8, ui.c.accent);
+            a.cut_left(10.0);
+            ui.text(zone_label(*zone), a, 14.0, 600, ui.c.text);
+        }
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {

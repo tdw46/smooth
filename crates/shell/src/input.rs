@@ -196,7 +196,11 @@ impl App {
             s.hit(&self.st, x, y).is_some()
         };
         let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
-        c.to = if back { None } else { wins::landing(c.win, x, y) };
+        let snap = (self.st.cfg.bar.spring_snap && !win::held(VK_SHIFT)).then(|| {
+            let band = self.screens.iter().find(|s| s.m.id == util::monitor_at(x, y)).map_or(0, |s| s.band_height());
+            (self.st.cfg.bar.edge == smooth_core::config::Edge::Top, band)
+        });
+        c.to = if back { None } else { wins::landing_with_size(c.win, x, y, snap, self.snap_sizes.current(c.win)) };
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
             // Nothing else has changed, so there is no need to look at everything.
@@ -211,7 +215,17 @@ impl App {
     fn drop_window(&mut self) {
         self.dirty |= topic::VIEW;
         let Some((win, to)) = self.shown.cargo.take().and_then(|c| Some((c.win, c.to?))) else { return };
-        if wins::move_to(win, &to) {
+        let start = wins::Movable::begin(win, &to);
+        let glide = self.st.cfg.bar.spring_snap && crate::glide::Glide::start(&mut self.glides, win, &to, self.motion);
+        if glide {
+            self.after(Tick::Glide, 8);
+        }
+        if glide || wins::move_to(win, &to) {
+            if to.zone.is_none() {
+                self.snap_sizes.forget(win);
+            } else if let Some((w, r, _)) = start {
+                self.snap_sizes.save(w, (r.w, r.h));
+            }
             if !self.run.hands_off {
                 wins::front(win);
             }
@@ -369,7 +383,7 @@ impl App {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
-        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
+        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_) | Act::Window(_)) {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.

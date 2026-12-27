@@ -6,9 +6,10 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
-use smooth_compose::parts::{Frame, Lens};
+use smooth_compose::parts::Lens;
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Glass, Shape};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -117,6 +118,7 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    pub destination: Option<Landing>,
 }
 
 /// The layers of a screen, from the top.
@@ -158,7 +160,8 @@ pub struct Overlay {
     tip: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
-    target: Option<[Frame; 2]>,
+    target: Option<Glass>,
+    badge: Option<Surface>,
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
     fading_drags: Vec<(ContainerVisual, Instant)>,
@@ -226,6 +229,7 @@ impl Overlay {
             tip: None,
             cargo: None,
             target: None,
+            badge: None,
             leaving: vec![],
             fading_drags: vec![],
             shot_flight: None,
@@ -276,18 +280,26 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
-        self.target = None;
+        if let Some(target) = self.target.take() {
+            self.panels.Children()?.Remove(&target.root)?;
+        }
+        if let Some(b) = &mut self.badge {
+            b.redo(&cx, &self.style)?;
+        }
         Ok(())
     }
 
     /// Keep maximised windows off the bar.
+    pub fn band_height(&self) -> i32 {
+        (layout::STRIP * self.scale).round() as i32
+    }
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
             self.strip = None;
             self.strip_at = None;
             return;
         }
-        let height = (layout::STRIP * self.scale).round() as i32;
+        let height = self.band_height();
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
         self.strip_at = Some(Instant::now());
     }
@@ -296,7 +308,7 @@ impl Overlay {
         if self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
-        let height = (layout::STRIP * self.scale).round() as i32;
+        let height = self.band_height();
         let top = st.cfg.bar.edge == Edge::Top;
         if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
             self.reserve(st, true);
@@ -449,7 +461,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
+        self.drag_surface(st, motion, shown.cargo.as_ref(), shown.destination, dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
         }
@@ -470,7 +482,11 @@ impl Overlay {
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
+        self.drag_surface(st, motion, cargo, None, dirty)
+    }
+
+    fn drag_surface(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, destination: Option<Landing>, dirty: u32) -> Result<()> {
+        if destination.is_none() && cargo.is_none() && self.cargo.is_none() && self.target.is_none() && self.badge.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -502,28 +518,60 @@ impl Overlay {
         }
 
         let k = self.scale;
-        let to = cargo.and_then(|c| c.to).filter(|l| l.monitor == self.m.id).map(|l| l.seen.offset(-self.m.x as f32, -self.m.y as f32).inset(3.0 * k, 3.0 * k));
+        let landing = destination.or_else(|| cargo.and_then(|c| c.to)).filter(|l| l.monitor == self.m.id);
+        let zone = landing.and_then(|l| l.zone);
+        let to = landing.map(|l| {
+            let r = l.seen.offset(-self.m.x as f32, -self.m.y as f32);
+            if zone.is_some() {
+                r
+            } else {
+                r.inset(3.0 * k, 3.0 * k)
+            }
+        });
+        if let (Some(zone), Some(r)) = (zone.filter(|_| destination.is_none()), to) {
+            let what = What::Snap(zone);
+            let (w, h) = views::size(st, &self.gfx.shared, self.ctx, &what);
+            let badge = rect((r.cx() / k - w / 2.0).round(), (r.cy() / k - h / 2.0).round(), w, h);
+            if let Some(s) = &mut self.badge {
+                s.update(&cx, &what, badge, dirty, motion.follow())?;
+            } else {
+                let s = Surface::new(&cx, &self.style, size, &what, badge, (0.5, 0.5))?;
+                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                s.glass.pop_in((r.cx(), r.cy()), motion.popover())?;
+                self.badge = Some(s);
+            }
+        } else if let Some(s) = self.badge.take() {
+            s.glass.pop_out(motion.popover())?;
+            self.leaving.push((s, None));
+        }
         match (to, &self.target) {
             (Some(to), t) => {
                 if t.is_none() {
-                    let accent = st.pal.accent;
-                    let f = [Frame::new(&self.gfx, size, (2.0 * k).round(), accent)?, Frame::new(&self.gfx, size, 0.0, accent.alpha(0.12))?];
-                    for f in &f {
-                        self.panels.Children()?.InsertAtBottom(&f.visual)?;
-                    }
+                    let f = Glass::new(&self.gfx, size)?;
+                    let style = GlassStyle {
+                        backdrop: if st.look.transparency && smooth_platform::util::win11() && !matches!(self.style.backdrop, Backdrop::Solid) { Backdrop::Live } else { self.style.backdrop.clone() },
+                        shadow: self.style.shadow.clone(),
+                        shadow_reach: self.style.shadow_reach,
+                    };
+                    f.snap_style(&style, &st.pal, k)?;
+                    f.set_anchor(0.5, 0.5)?;
+                    self.panels.Children()?.InsertAtBottom(&f.root)?;
                     self.target = Some(f);
                 }
-                for f in self.target.iter().flatten() {
-                    // It opens out of the picture.
-                    if let (None, Some((_, r))) = (f.at(), &card) {
-                        f.go(px(*r, k), 15.0 * k, None, motion.popover())?;
+                if let Some(f) = &self.target {
+                    let opening = !f.visible();
+                    let radius = if zone.is_some() { 20. } else { 12. } * k;
+                    if opening {
+                        let start = card.as_ref().map_or_else(|| to.inset(to.w * 0.135, to.h * 0.135), |(_, r)| px(*r, k));
+                        f.move_to(Shape { rect: start, radius }, None)?;
+                        f.pop_in((to.cx(), to.cy()), motion.popover())?;
                     }
-                    f.go(to, 11.0 * k, motion.follow(), motion.popover())?;
+                    f.move_to(Shape { rect: to, radius }, if opening { motion.panel() } else { motion.follow() })?;
                 }
             }
             (None, Some(t)) => {
-                for f in t {
-                    f.hide(motion.popover())?;
+                if t.visible() {
+                    t.pop_out(motion.popover())?;
                 }
             }
             (None, None) => {}
@@ -884,6 +932,12 @@ impl Overlay {
         };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
+        }
+        if let Some(badge) = &mut self.badge {
+            soon(badge.tick(now));
+        }
+        if let Some(f) = &self.target {
+            soon(f.tick(now).ok().flatten());
         }
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);

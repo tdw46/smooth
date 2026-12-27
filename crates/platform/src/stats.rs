@@ -51,7 +51,7 @@ pub struct Sampler {
     top_at: Option<Instant>,
 }
 
-fn ft(t: FILETIME) -> u64 {
+pub(crate) fn ft(t: FILETIME) -> u64 {
     (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
 }
 fn cpu_times() -> (u64, u64) {

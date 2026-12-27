@@ -197,6 +197,9 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    pub spring_snap: bool,
+    pub title_snap: bool,
+    pub auto_tile: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -349,6 +352,9 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            spring_snap: true,
+            title_snap: true,
+            auto_tile: false,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -480,6 +486,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_snapping_can_be_disabled_in_old_profiles() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.spring_snap);
+        assert!(c.bar.title_snap && !c.bar.auto_tile);
+        c.bar.title_snap = false;
+        c.bar.auto_tile = true;
+        c.bar.spring_snap = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.bar.spring_snap);
+        assert!(!saved.bar.title_snap && saved.bar.auto_tile);
+        assert!(!saved.bar.magnify);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

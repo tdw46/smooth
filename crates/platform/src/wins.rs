@@ -2,7 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
-use smooth_core::layout::land;
+use smooth_core::layout::{land, Zone};
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -230,6 +230,7 @@ pub fn let_forward() {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Landing {
     pub monitor: isize,
+    pub zone: Option<Zone>,
     /// What will be seen of it, on the desktop.
     pub seen: Rect,
     /// Its real place, which includes the invisible edges that are there to be grabbed.
@@ -242,7 +243,11 @@ fn from(r: RECT) -> Rect {
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
 /// Others keep their size.
-pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
+pub fn landing(h: isize, x: i32, y: i32, snap: Option<(bool, i32)>) -> Option<Landing> {
+    landing_with_size(h, x, y, snap, None)
+}
+
+pub fn landing_with_size(h: isize, x: i32, y: i32, snap: Option<(bool, i32)>, size: Option<(f32, f32)>) -> Option<Landing> {
     unsafe {
         let w = hwnd(h);
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
@@ -260,7 +265,7 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         let (old, new) = (info(was)?, info(to)?);
         let hidden = IsIconic(w).as_bool();
         let maximized = IsZoomed(w).as_bool() || hidden && p.flags.contains(WPF_RESTORETOMAXIMIZED);
-        if maximized && !hidden && was == to {
+        if maximized && !hidden && was == to && snap.is_none() {
             return None;
         }
         let mut place = from(p.rcNormalPosition);
@@ -271,18 +276,225 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
             place = from(r);
             if r == old.rcMonitor {
                 let all = from(new.rcMonitor);
-                return (was != to).then_some(Landing { monitor: id_of(to), seen: all, place: all, maximized });
+                return (was != to).then_some(Landing { monitor: id_of(to), seen: all, place: all, maximized, zone: None });
             }
             let mut q = RECT::default();
             if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
                 edges = [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.max(0) as f32);
             }
         }
-        let k = dpi(to) / dpi(was);
+        let scale = dpi(to) / 96.0;
+        let k = scale * 96.0 / dpi(was);
         let [l, t, r, b] = edges;
-        let seen = land(((place.w - l - r) * k, (place.h - t - b) * k), (x as f32, y as f32), from(new.rcWork));
+        let (width, height) = size.unwrap_or((place.w, place.h));
+        let mut seen = land(((width - l - r) * k, (height - t - b) * k), (x as f32, y as f32), from(new.rcWork));
+        let mut zone = None;
+        if let Some((top, band)) = snap.filter(|_| GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0) {
+            let mut work = new.rcWork;
+            if top {
+                work.top = work.top.max(new.rcMonitor.top + band);
+            } else {
+                work.bottom = work.bottom.min(new.rcMonitor.bottom - band);
+            }
+            if let Some(z) = Zone::hit(from(new.rcMonitor), x as f32, y as f32, scale) {
+                let tile = z.bounds(from(work), (8.0 * scale).round());
+                if tile.w >= 240.0 * scale && tile.h >= 160.0 * scale {
+                    zone = Some(z);
+                    seen = tile;
+                }
+            }
+        }
+        if maximized && !hidden && was == to && zone.is_none() {
+            return None;
+        }
+        let maximized = maximized && zone.is_none();
         let place = rect(seen.x - l * k, seen.y - t * k, seen.w + (l + r) * k, seen.h + (t + b) * k);
-        Some(Landing { monitor: id_of(to), seen: if maximized { from(new.rcWork) } else { seen }, place, maximized })
+        Some(Landing { monitor: id_of(to), seen: if maximized { from(new.rcWork) } else { seen }, place, maximized, zone })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Movable {
+    pub h: isize,
+    owner: (u32, u64),
+    monitor: isize,
+}
+
+fn identity(w: HWND) -> Option<(u32, u64)> {
+    unsafe {
+        let id = pid(w);
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        let ok = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok();
+        let _ = CloseHandle(p);
+        ok.then_some((id, crate::stats::ft(a)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub window: Movable,
+    pub original: Rect,
+    frame: Rect,
+    minimum: (f32, f32),
+}
+
+pub fn work_area(m: &crate::util::Monitor, top: bool, band: i32) -> Option<Rect> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        GetMonitorInfoW(HMONITOR(m.id as *mut _), &mut info).ok().ok()?;
+    }
+    let mut work = info.rcWork;
+    if top {
+        work.top = work.top.max(m.y + band)
+    } else {
+        work.bottom = work.bottom.min(m.y + m.h - band)
+    }
+    Some(from(work))
+}
+
+impl Tile {
+    pub fn maximized_size(h: isize) -> Option<(f32, f32)> {
+        let w = hwnd(h);
+        unsafe {
+            if !IsZoomed(w).as_bool() {
+                return None;
+            }
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(w, &mut p).ok()?;
+            let r = from(p.rcNormalPosition);
+            (r.w > 0. && r.h > 0.).then_some((r.w, r.h))
+        }
+    }
+
+    pub fn candidate(h: isize) -> bool {
+        let w = hwnd(h);
+        unsafe {
+            let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
+            let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+            style.contains(WS_THICKFRAME)
+                && (style & (WS_CHILD | WS_DISABLED | WS_MAXIMIZE | WS_MINIMIZE)).0 == 0
+                && (ex & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE)).0 == 0
+                && !GetWindow(w, GW_OWNER).is_ok_and(|o| !o.is_invalid())
+                && w != GetShellWindow()
+        }
+    }
+
+    pub fn compact(self, factor: f32) -> (f32, f32) {
+        let size = |d: f32, min: f32| (d * factor).round().max(min).min(d);
+        (size(self.original.w, self.minimum.0 + self.frame.w), size(self.original.h, self.minimum.1 + self.frame.h))
+    }
+
+    pub fn target(self, m: &crate::util::Monitor, work: Rect, at: (i32, i32)) -> Option<Landing> {
+        let zone = Zone::hit(rect(m.x as f32, m.y as f32, m.w as f32, m.h as f32), at.0 as f32, at.1 as f32, m.scale)?;
+        let seen = zone.bounds(work, (8. * m.scale).round());
+        Some(Landing { monitor: m.id, zone: Some(zone), seen, place: self.destination(seen)?, maximized: false })
+    }
+
+    pub fn capture(h: isize, monitor: isize, scale: f32) -> Option<Self> {
+        let w = hwnd(h);
+        unsafe {
+            if !Self::candidate(h) || !on_taskbar(w) || fullscreen(h).is_some() {
+                return None;
+            }
+            let owner = identity(w)?;
+            if owner.0 == std::process::id() || elevated(owner.0) {
+                return None;
+            }
+            let window = Movable { h, owner, monitor };
+            let original = window.bounds()?;
+            let mut q = RECT::default();
+            DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+            let seen = from(q);
+            let frame = rect(seen.x - original.x, seen.y - original.y, original.w - seen.w, original.h - seen.h);
+            let mut size = MINMAXINFO::default();
+            if SendMessageTimeoutW(w, WM_GETMINMAXINFO, WPARAM(0), LPARAM(&mut size as *mut _ as isize), SMTO_ABORTIFHUNG | SMTO_BLOCK, 20, None).0 == 0 {
+                return None;
+            }
+            let minimum = ((size.ptMinTrackSize.x as f32 - frame.w).max(240. * scale), (size.ptMinTrackSize.y as f32 - frame.h).max(160. * scale));
+            Some(Self { window, original, frame, minimum })
+        }
+    }
+    pub fn destination(self, r: Rect) -> Option<Rect> {
+        (r.w >= self.minimum.0 && r.h >= self.minimum.1).then(|| rect(r.x - self.frame.x, r.y - self.frame.y, r.w + self.frame.w, r.h + self.frame.h))
+    }
+}
+
+impl Movable {
+    pub fn same_app(self, other: Self) -> bool {
+        self.h == other.h && self.owner == other.owner
+    }
+
+    pub fn monitor(self) -> isize {
+        self.monitor
+    }
+
+    pub fn current(mut self) -> Option<(Self, Rect)> {
+        self.monitor = unsafe { id_of(MonitorFromWindow(hwnd(self.h), MONITOR_DEFAULTTONEAREST)) };
+        Some((self, self.bounds()?))
+    }
+
+    pub fn native_loop(self) -> Option<bool> {
+        unsafe {
+            let thread = GetWindowThreadProcessId(hwnd(self.h), None);
+            if thread == 0 {
+                return None;
+            }
+            let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            GetGUIThreadInfo(thread, &mut info).ok()?;
+            Some(info.flags.contains(GUI_INMOVESIZE))
+        }
+    }
+
+    pub fn caption(self, at: (i32, i32)) -> bool {
+        Self::caption_at(self.h, at)
+    }
+
+    pub fn caption_at(h: isize, (x, y): (i32, i32)) -> bool {
+        let mut hit = 0;
+        let point = LPARAM(((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize);
+        unsafe { SendMessageTimeoutW(hwnd(h), WM_NCHITTEST, WPARAM(0), point, SMTO_BLOCK | SMTO_ABORTIFHUNG, 20, Some(&mut hit)).0 != 0 && hit == HTCAPTION as usize }
+    }
+
+    pub fn handoff(self) -> bool {
+        self.native_loop() == Some(true) && self.bounds().is_some() && unsafe { PostMessageW(Some(hwnd(self.h)), WM_CANCELMODE, WPARAM(0), LPARAM(0)).is_ok() }
+    }
+
+    pub fn begin(h: isize, to: &Landing) -> Option<(Self, Rect, Rect)> {
+        let owner = identity(hwnd(h))?;
+        if to.maximized || elevated(owner.0) || fullscreen(h).is_some() {
+            return None;
+        }
+        let handle = Self { h, owner, monitor: to.monitor };
+        let start = handle.bounds()?;
+        Some((handle, start, to.place))
+    }
+
+    pub fn bounds(self) -> Option<Rect> {
+        unsafe {
+            let w = hwnd(self.h);
+            if identity(w)? != self.owner
+                || IsIconic(w).as_bool()
+                || IsZoomed(w).as_bool()
+                || !IsWindowVisible(w).as_bool()
+                || hung(self.h)
+                || cloaked(w)
+                || id_of(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)) != self.monitor
+            {
+                return None;
+            }
+            let mut r = RECT::default();
+            GetWindowRect(w, &mut r).ok()?;
+            Some(from(r))
+        }
+    }
+
+    pub fn step(self, current: Rect, next: Rect) -> bool {
+        let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOOWNERZORDER;
+        if current.w == next.w && current.h == next.h {
+            flags |= SWP_NOSIZE;
+        }
+        unsafe { SetWindowPos(hwnd(self.h), None, next.x as i32, next.y as i32, next.w as i32, next.h as i32, flags).is_ok() }
     }
 }
 /// Move it there. `false` when Windows does not allow it, because the program
@@ -525,6 +737,7 @@ pub fn hide_bubble(h: isize) {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    Moving(isize, (i32, i32)),
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
     /// Another process took the foreground.
@@ -561,6 +774,7 @@ pub fn watch(post: Post<Change>) {
                 Change::Foreground
             }
             // It may be on another screen now, which changes the list.
+            EVENT_SYSTEM_MOVESIZESTART => Change::Moving(id(h), crate::util::cursor()),
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
@@ -615,7 +829,7 @@ pub fn watch(post: Post<Change>) {
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
         ] {

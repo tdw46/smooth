@@ -41,6 +41,7 @@ pub enum What {
     Windows(String),
     /// One of them, taken from there by the pointer.
     Carried(isize),
+    Snap(smooth_core::layout::Zone),
     Menu(Menu),
     Tip(String),
     Settings(Page),

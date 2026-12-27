@@ -260,6 +260,36 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    pub fn snap_style(&self, s: &GlassStyle, p: &Palette, scale: f32) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let mut pal = *p;
+        pal.tint = (p.accent.mix(Color::WHITE, 0.16).alpha(0.28), p.accent.alpha(0.17));
+        pal.rim = p.accent;
+        self.style(s, &pal)?;
+        self.shadow.SetIsVisible(false)?;
+        let frost = || -> Result<()> {
+            let behind = c.CreateHostBackdropBrush()?;
+            let src = CompositionEffectSourceParameter::Create(h!("zone"))?;
+            let blur = Effect::blur(src.cast::<IGraphicsEffectSource>()?, 9.0 * scale);
+            let vivid = Effect::saturation(blur.cast::<IGraphicsEffectSource>()?, 1.42);
+            let brush = c.CreateEffectFactory(&vivid)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("zone"), &behind)?;
+            self.backdrop.SetBrush(&brush)?;
+            self.backdrop.SetOpacity(0.74)
+        };
+        if !matches!(s.backdrop, Backdrop::Live) || frost().is_err() {
+            self.backdrop.SetOpacity(0.46)?;
+        }
+        let rim = c.CreateLinearGradientBrush()?;
+        rim.SetEndPoint(Vector2 { X: 0., Y: 1. })?;
+        for (pos, col) in [(0., p.accent.mix(Color::WHITE, 0.58)), (0.13, p.accent), (0.60, p.accent.alpha(0.66)), (1., p.accent.mix(Color::WHITE, 0.34))] {
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(pos, ui_color(col))?)?;
+        }
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        line.SetStrokeThickness(1.65 * scale)?;
+        line.SetStrokeBrush(&rim)
+    }
+
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
