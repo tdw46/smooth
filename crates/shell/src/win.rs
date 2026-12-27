@@ -14,6 +14,136 @@ use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[cfg(test)]
+#[test]
+#[ignore = "fixture for native_open_close_and_drag"]
+fn arrange_test_pair() {
+    if std::env::var_os("SMOOTH_TEST_PAIR").is_none() {
+        return;
+    }
+    unsafe {
+        let name = w!("SmoothLayoutFixture");
+        let instance = GetModuleHandleW(None).unwrap().into();
+        unsafe extern "system" fn fixture(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        assert_ne!(RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(fixture), hInstance: instance, lpszClassName: name, ..Default::default() }), 0);
+        let first = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, name, w!("Smooth layout fixture 1"), WS_OVERLAPPEDWINDOW, 70, 100, 480, 320, None, None, Some(instance), None).unwrap();
+        SetLayeredWindowAttributes(first, COLORREF(0), 0, LWA_ALPHA).unwrap();
+        let _ = ShowWindow(first, SW_SHOWNOACTIVATE);
+        let second = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, name, w!("Smooth layout fixture 2"), WS_OVERLAPPEDWINDOW, 200, 220, 510, 345, None, None, Some(instance), None).unwrap();
+        SetLayeredWindowAttributes(second, COLORREF(0), 0, LWA_ALPHA).unwrap();
+        let _ = ShowWindow(second, SW_SHOWNOACTIVATE);
+        let thread = GetCurrentThreadId();
+        std::thread::spawn(move || {
+            let _ = std::io::stdin().read_line(&mut String::new());
+            let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
+        });
+        let timeout = SetTimer(None, 0, 15000, None);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == WM_TIMER && msg.wParam.0 == timeout {
+                break;
+            }
+            DispatchMessageW(&msg);
+        }
+        for h in [second, first] {
+            if IsWindow(Some(h)).as_bool() {
+                DestroyWindow(h).unwrap();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a signed-in Windows desktop"]
+fn real_window_glides_to_a_zone() {
+    use crate::glide::Glide;
+    use crate::overlay::{Cargo, Overlay};
+    use smooth_motion::Motion;
+    use smooth_platform::{util, wins};
+    use std::time::{Duration, Instant};
+    use windows::Win32::System::WinRT::*;
+    let m = util::monitors().remove(0);
+    let _queue = unsafe {
+        RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+        CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+    };
+    register().unwrap();
+    let gfx = smooth_compose::Gfx::new().unwrap();
+    let st = crate::state::State::new(Default::default(), util::system_look());
+    let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
+    overlay.restyle(&st, Motion::default(), false, None).unwrap();
+    let w = unsafe {
+        CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED, w!("STATIC"), w!("Smooth placement test"), WS_OVERLAPPEDWINDOW, m.x + m.w / 3, m.y + 120, 480, 320, None, None, None, None)
+            .unwrap()
+    };
+    unsafe {
+        SetLayeredWindowAttributes(w, COLORREF(0), 0, LWA_ALPHA).unwrap();
+        let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+    }
+    let h = id(w);
+    let mut active = vec![];
+    let mut frames = 0;
+    for (x, y) in [(m.x + 1, m.y + m.h / 2), (m.x + m.w - 1, m.y + 1), (m.x + m.w / 2, m.y + m.h / 2)] {
+        let to = wins::landing(h, x, y, Some((false, 60))).unwrap();
+        let drag = Cargo { win: h, at: (x, y), grip: (40., 30.), home: Default::default(), to: Some(to) };
+        overlay.haul(&st, Motion::default(), Some(&drag), 0).unwrap();
+        let (handle, from, goal) = wins::Movable::begin(h, &to).unwrap();
+        let mut last = from;
+        assert!(Glide::start(&mut active, h, &to, Motion::default()));
+        let t = Instant::now();
+        for i in 1..120 {
+            if !active[0].advance(t + Duration::from_millis(16 * i), false) {
+                break;
+            }
+            let observed = handle.bounds().unwrap();
+            frames += usize::from(observed != last);
+            last = observed;
+        }
+        assert_eq!(handle.bounds(), Some(goal));
+        eprintln!("zone {:?} landed at {:?} from {:?}", to.zone, goal, from);
+        active.clear();
+    }
+    assert!(frames > 12);
+    overlay.haul(&st, Motion::default(), None, 0).unwrap();
+    drop(overlay);
+    let target = wins::landing(h, m.x + 1, m.y + 1, Some((false, 60))).unwrap();
+    assert!(Glide::start(&mut active, h, &target, Motion::default()));
+    let now = Instant::now();
+    let handle = active[0].window;
+    let original = handle.bounds().unwrap();
+    let manual = original.offset(25., 25.);
+    assert!(handle.step(original, manual));
+    assert!(!active[0].advance(now + Duration::from_millis(20), false));
+    assert_eq!(handle.bounds(), Some(manual));
+    assert!(!Glide::start(&mut active, h, &target, Motion { reduced: true, ..Motion::default() }));
+    assert!(active.is_empty());
+    assert!(Glide::start(&mut active, h, &target, Motion::default()));
+    assert!(active[0].advance(Instant::now(), true));
+    assert_eq!(handle.bounds(), Some(wins::Movable::begin(h, &target).unwrap().2));
+    eprintln!("{frames} distinct native placements");
+    unsafe {
+        let _ = ShowWindow(w, SW_SHOWMAXIMIZED);
+        assert!(IsZoomed(w).as_bool());
+        let middle = (m.x + m.w / 2, m.y + m.h / 2);
+        assert!(wins::landing(h, middle.0, middle.1, Some((false, 60))).is_none());
+        let edge = wins::landing(h, m.x + 1, middle.1, Some((false, 60))).unwrap();
+        assert_eq!(edge.zone, Some(smooth_core::layout::Zone::Left));
+        assert!(wins::move_to(h, &edge));
+        assert!(!IsZoomed(w).as_bool());
+        let _ = ShowWindow(w, SW_SHOWMINNOACTIVE);
+        assert!(IsIconic(w).as_bool());
+        let corner = wins::landing(h, m.x + m.w - 1, m.y + 1, Some((false, 60))).unwrap();
+        assert_eq!(corner.zone, Some(smooth_core::layout::Zone::TopRight));
+        assert!(wins::move_to(h, &corner));
+        assert!(!IsIconic(w).as_bool());
+        DestroyWindow(w).unwrap();
+    }
+    assert!(!active[0].advance(Instant::now(), false));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Left,

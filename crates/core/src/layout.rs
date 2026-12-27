@@ -112,9 +112,95 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Fill,
+}
+
+impl Zone {
+    pub fn hit(work: Rect, x: f32, y: f32, scale: f32) -> Option<Self> {
+        let edge = 24.0 * scale + 0.05 * work.w * work.h / (work.w + 2. * work.h).max(1.);
+        let corner = (92.4 * scale).max(edge).min(work.h * 0.22);
+        let (left, right, top, bottom) = (x - work.x, work.right() - x, y - work.y, work.bottom() - y);
+        if left < edge || right <= edge {
+            Some(match (left < edge, top < corner, bottom <= corner) {
+                (true, true, _) => Self::TopLeft,
+                (true, _, true) => Self::BottomLeft,
+                (false, true, _) => Self::TopRight,
+                (false, _, true) => Self::BottomRight,
+                (true, _, _) => Self::Left,
+                _ => Self::Right,
+            })
+        } else if top < edge {
+            Some(if left < corner {
+                Self::TopLeft
+            } else if right <= corner {
+                Self::TopRight
+            } else {
+                Self::Fill
+            })
+        } else if bottom <= edge && left < corner {
+            Some(Self::BottomLeft)
+        } else if bottom <= edge && right <= corner {
+            Some(Self::BottomRight)
+        } else {
+            None
+        }
+    }
+
+    pub fn bounds(self, work: Rect, gap: f32) -> Rect {
+        let outside = work.inset(gap, gap);
+        if self == Self::Fill {
+            return outside;
+        }
+        let x = (work.cx() - gap * 0.5).round();
+        let y = (work.cy() - gap * 0.5).round();
+        let (l, r) = match self {
+            Self::Right | Self::TopRight | Self::BottomRight => (x + gap, outside.right()),
+            _ => (outside.x, x),
+        };
+        let (t, b) = match self {
+            Self::TopLeft | Self::TopRight => (outside.y, y),
+            Self::BottomLeft | Self::BottomRight => (y + gap, outside.bottom()),
+            _ => (outside.y, outside.bottom()),
+        };
+        rect(l, t, r - l, b - t)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snap_zones_keep_exact_gutters_on_a_scaled_negative_monitor() {
+        let work = rect(-1921.0, 40.0, 1921.0, 1001.0);
+        for (x, y, z) in [
+            (-1920., 400., Zone::Left),
+            (-28., 500., Zone::Right),
+            (-1000., 41., Zone::Fill),
+            (-1900., 42., Zone::TopLeft),
+            (-1., 41., Zone::TopRight),
+            (-1901., 1040., Zone::BottomLeft),
+            (-3., 1040., Zone::BottomRight),
+        ] {
+            assert_eq!(Zone::hit(work, x, y, 1.25), Some(z));
+            let r = z.bounds(work, 10.);
+            assert!(r.x >= work.x + 10. && r.y >= 50. && r.right() <= -10. && r.bottom() <= 1031.);
+        }
+        assert_eq!(Zone::hit(work, -50., 500., 1.25), Some(Zone::Right));
+        assert_eq!(Zone::hit(work, -65., 500., 1.25), None);
+        assert_eq!(Zone::hit(work, -1000., 1040., 1.25), None);
+        let a = Zone::TopLeft.bounds(work, 10.);
+        let b = Zone::BottomRight.bounds(work, 10.);
+        assert_eq!((b.x - a.right(), b.y - a.bottom()), (10., 10.));
+        assert_eq!(Zone::Fill.bounds(work, 10.), work.inset(10., 10.));
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

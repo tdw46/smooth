@@ -13,6 +13,12 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 
+**Window management** is at the top of *Settings → Bar*.
+
+- **Title bar snapping** starts on. Drag a resizable window by its title bar. Once Windows restores a maximized window, a smaller window follows your grip. A glass panel springs open at the destination. Drop at the left or right edge for a half, a corner for a quarter or the top edge for the work area. A small overshoot across a monitor seam keeps the original edge selected. Drop away from the edges to recover the size from before your first snap. Press Esc to cancel or hold Shift before starting to keep native Windows behavior.
+- **Automatic tiling** starts off. Enabling it arranges up to nine eligible windows on each display with a Smooth bar. Opening, closing, minimizing or restoring windows triggers a fresh layout. Switching focus alone leaves the layout intact. Turn it off to keep the current positions.
+- **Spring snapping** controls layout motion and snapping when dragging a taskbar preview. Shift bypasses the preview zones. Apps with custom title bars, minimum sizes or elevated permissions can restrict placement. Windows Snap remains available when Smooth cannot handle a drag.
+
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub

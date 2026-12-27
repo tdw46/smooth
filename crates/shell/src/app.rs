@@ -59,6 +59,9 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    Glide,
+    TitleDrag,
+    AutoTile,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -165,7 +168,7 @@ pub struct App {
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
-    lister: wins::Lister,
+    pub lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -182,6 +185,11 @@ pub struct App {
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
+    pub glides: Vec<crate::glide::Glide>,
+    pub drag_window: Option<crate::arrange::Drag>,
+    pub snap_sizes: crate::arrange::Sizes,
+    pub pulling: Option<crate::arrange::Pull>,
+    pub rooms: HashMap<isize, crate::arrange::Room>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -299,6 +307,11 @@ impl App {
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
+            glides: Vec::new(),
+            drag_window: None,
+            snap_sizes: Default::default(),
+            pulling: None,
+            rooms: HashMap::new(),
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -343,6 +356,7 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        a.schedule_tiles();
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -606,8 +620,21 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::TitleDrag => self.title_drag(),
+            Tick::AutoTile => self.auto_tile(),
+            Tick::Glide => {
+                let now = Instant::now();
+                let instant = !self.st.cfg.bar.spring_snap || self.motion.reduced;
+                self.glides.retain_mut(|g| g.advance(now, instant));
+                if self.glides.is_empty() {
+                    self.after(Tick::Windows, 40);
+                } else {
+                    self.after(Tick::Glide, 8);
+                }
+            }
             Tick::Look => {
                 self.look_around();
+                self.schedule_tiles();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -988,6 +1015,7 @@ impl App {
                     self.after(Tick::Windows, 40);
                 }
             }
+            Msg::Windows(wins::Change::Moving(h, at)) => self.begin_title_drag(h, at),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
@@ -1274,6 +1302,11 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.stop_drag();
+        self.rooms.clear();
+        self.schedule_tiles();
+        self.glides.clear();
+        self.cancel(Tick::Glide);
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1430,12 +1463,14 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        self.snap_sizes.retain(&list);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
         }
+        self.schedule_tiles();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
                 self.pass_to(h);
@@ -1513,7 +1548,8 @@ impl App {
             }
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
-            let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
+            let cargo =
+                self.shown.destination.is_some_and(|l| l.monitor == id) || self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
@@ -2114,6 +2150,14 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.bar.auto_tile != now.bar.auto_tile {
+            self.rooms.clear();
+            self.cancel(Tick::AutoTile);
+            self.schedule_tiles();
+        }
+        if was.bar.title_snap && !now.bar.title_snap {
+            self.stop_drag();
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -2215,6 +2259,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.stop_drag();
         self.screen_time();
         self.save();
         audio::stop_listening();

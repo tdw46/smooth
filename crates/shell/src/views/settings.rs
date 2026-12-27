@@ -238,6 +238,10 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            l.section(tr("Window management"));
+            l.toggle(tr("Title bar snapping"), tr("Drag to an edge or corner. Hold Shift to bypass."), cfg.bar.title_snap, |c| c.bar.title_snap ^= true);
+            l.toggle(tr("Automatic tiling"), tr("Reflow windows as apps open and close"), cfg.bar.auto_tile, |c| c.bar.auto_tile ^= true);
+            l.toggle(tr("Spring snapping"), tr("Animate layouts and snap taskbar previews"), cfg.bar.spring_snap, |c| c.bar.spring_snap ^= true);
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
