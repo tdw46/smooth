@@ -92,6 +92,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "snap-left" => What::Snap(smooth_core::layout::Zone::Left),
         "snap-corner" => What::Snap(smooth_core::layout::Zone::TopRight),
         "snap-fill" => What::Snap(smooth_core::layout::Zone::Fill),
+        "folder" => {
+            st.apps[0].target = r"C:\Programs\rustyfiles\current\rustyfiles.exe".into();
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;

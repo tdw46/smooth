@@ -210,8 +210,14 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
-            l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
-            l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            if crate::files().is_some() {
+                l.button("Desktop and files", "Folder defaults and experimental Windows shell", "Configure", Act::FileSettings("windows/explorer"));
+                l.button("Liquid Glass", "Frost, refraction and colour in rustyfiles", "Adjust", Act::FileSettings("appearance/glass"));
+            }
+            if !crate::companion() {
+                l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
+                l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            }
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
@@ -485,7 +491,9 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
-            l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+            if !crate::companion() {
+                l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+            }
         }
     }
 }

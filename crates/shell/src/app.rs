@@ -819,7 +819,7 @@ impl App {
             }
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
-                if !self.run.trial {
+                if !self.run.trial && !crate::companion() {
                     taskbar::cover_again();
                 }
                 for s in &mut self.screens {
@@ -1024,7 +1024,7 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
-                if !self.run.trial {
+                if !self.run.trial && !crate::companion() {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
                 }
@@ -1226,6 +1226,7 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        win::look(dark, self.st.pal.accent, cfg.look.tint);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1363,7 +1364,9 @@ impl App {
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
-        if on && g.replace_taskbar {
+        if on && crate::companion() {
+            tray::start(self.link.post(Msg::Tray));
+        } else if on && g.replace_taskbar {
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -1380,9 +1383,11 @@ impl App {
     fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && (c.general.replace_taskbar || crate::companion()) && !self.run.trial;
+        let top = (c.bar.edge == Edge::Top) as i32;
+        win::bands(self.screens.iter().map(|s| (s.m.x, s.m.y, (top << 12) | if on { s.band_height().clamp(0, 4095) } else { 0 })).collect());
         for s in &mut self.screens {
-            s.reserve(&self.st, on);
+            s.reserve(&self.st, on && !crate::companion());
         }
     }
 
@@ -2275,7 +2280,7 @@ impl App {
         keys::stop();
         tray::stop();
         self.screens.clear();
-        if !self.run.trial {
+        if !self.run.trial && !crate::companion() {
             taskbar::give_back(Duration::from_secs(2));
         }
     }

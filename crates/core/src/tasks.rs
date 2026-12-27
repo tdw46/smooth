@@ -162,9 +162,30 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+pub fn file_manager_pin(pins: &mut Vec<Shortcut>, program: String) {
+    let folder = |p: &Shortcut| p.id.eq_ignore_ascii_case(EXPLORER) || p.program.eq_ignore_ascii_case(&program) || p.id.eq_ignore_ascii_case(&program);
+    let pos = pins.iter().position(folder).unwrap_or(0);
+    pins.retain(|p| !folder(p));
+    pins.insert(pos.min(pins.len()), Shortcut { id: program.clone(), program, file: String::new() });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_pin_keeps_position_and_matches_the_installed_app() {
+        let rf = r"C:\Program Files\rustyfiles.exe";
+        let mut pins: Vec<_> = ["Editor", EXPLORER, "Game", rf].iter().map(|id| Shortcut { id: id.to_string(), ..Default::default() }).collect();
+        file_manager_pin(&mut pins, rf.into());
+        file_manager_pin(&mut pins, rf.into());
+        let ids = pins.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids, ["Editor", rf, "Game"]);
+        let installed = [("Editor", "editor.exe"), ("Files", rf), ("Game", "game.exe")];
+        assert_eq!(mend(&ids, &pins, &installed), ["Editor", "Files", "Game"]);
+        pins.clear();
+        file_manager_pin(&mut pins, rf.into());
+        assert_eq!(pins[0].program, rf);
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

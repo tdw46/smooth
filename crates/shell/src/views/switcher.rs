@@ -67,6 +67,14 @@ pub fn draw(ui: &mut Ui) {
         s.role = Role::Radio(on);
         s.glow = None;
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
+        let files = crate::is_files(&win.exe) || crate::is_files(&id) || st.app(&id).is_some_and(|app| crate::is_files(&app.target));
+        let picture = |ui: &mut Ui, r: smooth_core::Rect| {
+            if files {
+                ui.p.icon(g::FOLDER, r, r.h * 0.94, c.accent);
+            } else {
+                ui.picture(&IconRef::App(id.clone()), r);
+            }
+        };
         let x = t.cut_right(26.0);
         let action = if id.is_empty() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) || win.exe.to_ascii_lowercase().ends_with("\\explorer.exe") {
             Act::CloseWindow(*hwnd)
@@ -75,7 +83,7 @@ pub fn draw(ui: &mut Ui) {
         };
         ui.task_button(x, &win.title, action);
         if t.w >= 25.0 {
-            ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
+            picture(ui, t.cut_left(18.0).center(17.0, 17.0));
             t.cut_left(7.0);
         }
         if i < 9 && t.w >= 18.0 {
@@ -88,7 +96,7 @@ pub fn draw(ui: &mut Ui) {
         ui.p.fill(shot, 11.0, c.card);
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+            picture(ui, shot.center(48.0, 48.0));
         }
         ui.out.thumbs.push((*hwnd, shot));
     }

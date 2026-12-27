@@ -233,6 +233,7 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
+    FileSettings(&'static str),
     RestartExplorer,
 }
 

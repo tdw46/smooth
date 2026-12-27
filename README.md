@@ -19,6 +19,10 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 - **Automatic tiling** starts off. Enabling it arranges up to nine eligible windows on each display with a Smooth bar. Opening, closing, minimizing or restoring windows triggers a fresh layout. Switching focus alone leaves the layout intact. Turn it off to keep the current positions.
 - **Spring snapping** controls layout motion and snapping when dragging a taskbar preview. Shift bypasses the preview zones. Apps with custom title bars, minimum sizes or elevated permissions can restrict placement. Windows Snap remains available when Smooth cannot handle a drag.
 
+## Optional rustyfiles integration
+
+Smooth detects the companion build when its marker is next to the installed file manager. The General page links to file and glass settings. Registering rustyfiles for folders also routes the Explorer pin and file locations there. Existing custom pins and icons take precedence. Shell mode remains opt-in and uses the companion’s recovery controls.
+
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
