@@ -1,10 +1,10 @@
 # Native desktop overview
 
-[Mission Control](MISSION-CONTROL.md) is available under Settings → Shortcuts → Win+Tab. The WacOS layout now spans the full area of each display. Live previews spring out and back on their home displays. The top strip reads Windows desktop order, names, wallpaper paths and window assignments. The roadmap below tracks verification and follow-up work.
+[Mission Control](MISSION-CONTROL.md) is available under Settings → Shortcuts → Win+Tab. The WacOS layout now spans the full area of each display independently of dock placement. Live previews spring out and back on their home displays. The top strip reads Windows desktop order, names, wallpaper paths and window assignments. The roadmap below tracks verification and follow-up work.
 
 ## Current implementation
 
-Merged from feature/mission-control. Windows 11 build 26300.10253 passed native ID and name reads, temporary desktop creation, Unicode rename, independent readback, empty desktop removal and a check that existing desktop names, order and active ID were preserved. The compositor test uses a temporary native preview. Remaining work includes user interaction testing, live desktop strip images, monitor-specific layouts, native change notifications and wider version coverage.
+Merged from feature/mission-control. Windows 11 build 26300.10253 passed native ID and name reads, temporary desktop creation, Unicode rename, independent readback, empty desktop removal and a check that existing desktop names, order and active ID were preserved. The compositor test uses a temporary native preview. The strip uses desktop wallpaper and window previews with per-display layouts. Remaining work includes native change notifications and wider version coverage.
 
 ## Other references
 
