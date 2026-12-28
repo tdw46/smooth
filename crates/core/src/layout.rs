@@ -116,6 +116,8 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 pub enum Zone {
     Left,
     Right,
+    Top,
+    Bottom,
     TopLeft,
     TopRight,
     BottomLeft,
@@ -125,7 +127,8 @@ pub enum Zone {
 
 impl Zone {
     pub fn hit(work: Rect, x: f32, y: f32, scale: f32) -> Option<Self> {
-        let edge = 24.0 * scale + 0.05 * work.w * work.h / (work.w + 2. * work.h).max(1.);
+        let edge = 0.95 * (24.0 * scale + 0.05 * work.w * work.h / (work.w + 2. * work.h).max(1.));
+        let portrait = work.h > work.w;
         let corner = (92.4 * scale).max(edge).min(work.h * 0.22);
         let (left, right, top, bottom) = (x - work.x, work.right() - x, y - work.y, work.bottom() - y);
         if left < edge || right <= edge {
@@ -134,6 +137,8 @@ impl Zone {
                 (true, _, true) => Self::BottomLeft,
                 (false, true, _) => Self::TopRight,
                 (false, _, true) => Self::BottomRight,
+                _ if portrait && y < work.cy() => Self::Top,
+                _ if portrait => Self::Bottom,
                 (true, _, _) => Self::Left,
                 _ => Self::Right,
             })
@@ -142,6 +147,8 @@ impl Zone {
                 Self::TopLeft
             } else if right <= corner {
                 Self::TopRight
+            } else if portrait {
+                Self::Top
             } else {
                 Self::Fill
             })
@@ -149,6 +156,8 @@ impl Zone {
             Some(Self::BottomLeft)
         } else if bottom <= edge && right <= corner {
             Some(Self::BottomRight)
+        } else if portrait && bottom <= edge {
+            Some(Self::Bottom)
         } else {
             None
         }
@@ -162,12 +171,13 @@ impl Zone {
         let x = (work.cx() - gap * 0.5).round();
         let y = (work.cy() - gap * 0.5).round();
         let (l, r) = match self {
+            Self::Top | Self::Bottom => (outside.x, outside.right()),
             Self::Right | Self::TopRight | Self::BottomRight => (x + gap, outside.right()),
             _ => (outside.x, x),
         };
         let (t, b) = match self {
-            Self::TopLeft | Self::TopRight => (outside.y, y),
-            Self::BottomLeft | Self::BottomRight => (y + gap, outside.bottom()),
+            Self::Top | Self::TopLeft | Self::TopRight => (outside.y, y),
+            Self::Bottom | Self::BottomLeft | Self::BottomRight => (y + gap, outside.bottom()),
             _ => (outside.y, outside.bottom()),
         };
         rect(l, t, r - l, b - t)
@@ -177,6 +187,24 @@ impl Zone {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portrait_edges_split_the_screen_and_preserve_quarters() {
+        let work = rect(-1080., -316., 1080., 1920.);
+        for x in [-1080., -2.] {
+            assert_eq!(Zone::hit(work, x, 150., 1.), Some(Zone::Top));
+            assert_eq!(Zone::hit(work, x, 900., 1.), Some(Zone::Bottom));
+        }
+        for (x, y, zone) in
+            [(-540., -315., Zone::Top), (-540., 1603., Zone::Bottom), (-1079., -315., Zone::TopLeft), (-1., -315., Zone::TopRight), (-1079., 1603., Zone::BottomLeft), (-1., 1603., Zone::BottomRight)]
+        {
+            assert_eq!(Zone::hit(work, x, y, 1.), Some(zone));
+        }
+        assert_eq!(Zone::hit(work, -540., 450., 1.), None);
+        assert_eq!(Zone::Top.bounds(work, 8.), rect(-1072., -308., 1064., 948.));
+        assert_eq!(Zone::Bottom.bounds(work, 8.), rect(-1072., 648., 1064., 948.));
+        assert_eq!(Zone::hit(rect(0., 0., 3440., 1440.), 67., 600., 1.25), None);
+    }
+
     #[test]
     fn snap_zones_keep_exact_gutters_on_a_scaled_negative_monitor() {
         let work = rect(-1921.0, 40.0, 1921.0, 1001.0);

@@ -23,6 +23,8 @@ fn zone_label(zone: Zone) -> &'static str {
     match zone {
         Zone::Left => tr("Left half"),
         Zone::Right => tr("Right half"),
+        Zone::Top => tr("Top half"),
+        Zone::Bottom => tr("Bottom half"),
         Zone::TopLeft => tr("Top left"),
         Zone::TopRight => tr("Top right"),
         Zone::BottomLeft => tr("Bottom left"),
