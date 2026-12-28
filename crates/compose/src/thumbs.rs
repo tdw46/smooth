@@ -62,6 +62,22 @@ pub struct Thumbs {
     wanted: Vec<(isize, Rect)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    Plain,
+    Rounded,
+    Dock,
+}
+
+impl Frame {
+    fn source_flags(self) -> u32 {
+        match self {
+            Self::Dock => 0,
+            _ => DWM_TNP_RECTSOURCE,
+        }
+    }
+}
+
 struct Pic {
     source: isize,
     /// The place it was given, and the part of it that it fills.
@@ -98,9 +114,12 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 }
 
 fn spring_curve(tree: &Tree, start: f32, end: f32, spring: smooth_motion::Spring) -> Result<IDCompositionAnimation> {
+    curve_until(tree, start, end, spring, spring.settle(0.0005))
+}
+
+fn curve_until(tree: &Tree, start: f32, end: f32, spring: smooth_motion::Spring, duration: f32) -> Result<IDCompositionAnimation> {
     unsafe {
         let curve = tree.dev.CreateAnimation()?;
-        let duration = spring.settle(0.0005);
         let step = duration / 40.;
         for i in 0..40 {
             let t = i as f32 * step;
@@ -122,6 +141,15 @@ pub enum Travel {
     Depart(f32, f32),
     Arrive(f32),
     Dock { icon: Rect, restore: bool },
+}
+
+impl Travel {
+    fn duration(self, spring: smooth_motion::Spring) -> f32 {
+        match self {
+            Self::Dock { restore: true, .. } => 12.5 / spring.omega,
+            _ => spring.settle(0.0005),
+        }
+    }
 }
 
 pub const PICKER_LIFT: f32 = 36.;
@@ -184,11 +212,12 @@ impl Thumbs {
                     Travel::Arrive(x) => (shifted(interpolate(1.), x), interpolate(1.), Some((0., 1.))),
                 };
                 let matrix = tree.dev.CreateMatrixTransform()?;
-                let scale = spring_curve(tree, start.0, end.0, spring)?;
+                let curve = |a, b| curve_until(tree, a, b, spring, way.duration(spring));
+                let scale = curve(start.0, end.0)?;
                 matrix.SetMatrixElement(0, 0, &scale)?;
                 matrix.SetMatrixElement(1, 1, &scale)?;
-                matrix.SetMatrixElement(2, 0, &spring_curve(tree, start.1, end.1, spring)?)?;
-                matrix.SetMatrixElement(2, 1, &spring_curve(tree, start.2, end.2, spring)?)?;
+                matrix.SetMatrixElement(2, 0, &curve(start.1, end.1)?)?;
+                matrix.SetMatrixElement(2, 1, &curve(start.2, end.2)?)?;
                 page.SetTransform(&matrix)?;
                 if let Some((a, b)) = fade {
                     let effect = tree.dev.CreateEffectGroup()?;
@@ -255,7 +284,7 @@ impl Thumbs {
     }
     pub fn stretch(&mut self, list: &[(isize, Rect)]) -> bool {
         if self.shown.is_empty() {
-            self.apply(list, 8., true);
+            self.apply(list, 8., Frame::Rounded);
         }
         let Some(tree) = &self.tree else { return false };
         if self.shown.len() != list.len() || list.is_empty() {
@@ -288,16 +317,17 @@ impl Thumbs {
         }
     }
 
-    pub fn dock(&mut self, source: isize, window: Rect, icon: Rect, spring: smooth_motion::Spring, restore: bool) -> bool {
+    pub fn dock(&mut self, source: isize, window: Rect, icon: Rect, spring: smooth_motion::Spring, restore: bool) -> Option<f32> {
         self.clear();
         let list = [(source, window)];
-        self.apply(&list, 8., true);
-        if self.travel(&list, spring, Travel::Dock { icon, restore }) == Ok(1) {
+        let way = Travel::Dock { icon, restore };
+        self.apply(&list, 8., Frame::Dock);
+        if self.travel(&list, spring, way) == Ok(1) {
             self.wanted.extend_from_slice(&list);
-            true
+            Some(if restore { way.duration(spring) } else { spring.settle(0.04) })
         } else {
             self.clear();
-            false
+            None
         }
     }
 
@@ -311,7 +341,7 @@ impl Thumbs {
         if self.wanted == list && movement.is_none() {
             return;
         }
-        self.apply(list, radius, true);
+        self.apply(list, radius, Frame::Rounded);
         let mut rebuilt = false;
         loop {
             let ok = match movement {
@@ -323,11 +353,11 @@ impl Thumbs {
                 Recovery::Rebuild => {
                     rebuilt = true;
                     self.recover();
-                    self.apply(list, radius, true);
+                    self.apply(list, radius, Frame::Rounded);
                 }
                 Recovery::Plain => {
                     self.recover();
-                    self.apply(list, radius, false);
+                    self.apply(list, radius, Frame::Plain);
                     break;
                 }
             }
@@ -335,7 +365,7 @@ impl Thumbs {
         self.wanted.clear();
         self.wanted.extend_from_slice(list);
     }
-    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
+    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, frame: Frame) {
         let mut old = std::mem::take(&mut self.shown);
         let mut reordering = false;
         for (source, at) in list {
@@ -349,12 +379,12 @@ impl Thumbs {
                     let p = old.remove(i);
                     if reordering && p.page.as_ref().zip(self.tree.as_ref()).is_some_and(|(v, t)| t.raise(v).is_err()) {
                         self.drop_pic(p);
-                        self.add(*source, *at, radius, rounded)
+                        self.add(*source, *at, radius, frame)
                     } else {
                         Some(p.moved(*at))
                     }
                 }
-                None => self.add(*source, *at, radius, rounded),
+                None => self.add(*source, *at, radius, frame),
             };
             self.shown.extend(pic);
         }
@@ -391,7 +421,7 @@ impl Thumbs {
             }
         }
     }
-    fn add(&mut self, src: isize, at: Rect, radius: f32, rounded: bool) -> Option<Pic> {
+    fn add(&mut self, src: isize, at: Rect, radius: f32, frame: Frame) -> Option<Pic> {
         let win = self.win;
         let source = HWND(src as _);
         unsafe {
@@ -406,11 +436,11 @@ impl Thumbs {
             let q = at.center((w * k).round(), (h * k).round());
             let q = rect(q.x.round(), q.y.round(), q.w, q.h);
             let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
-            if rounded {
+            if frame != Frame::Plain {
                 if let (Some(f), Some(t)) = (shared(), self.tree()) {
                     const ENABLE_3D: u32 = 0x400_0000;
                     let p = DWM_THUMBNAIL_PROPERTIES {
-                        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
+                        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | frame.source_flags() | DWM_TNP_OPACITY | ENABLE_3D,
                         rcDestination: whole,
                         rcSource: whole,
                         opacity: 255,
@@ -495,6 +525,28 @@ impl Drop for Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dock_lands_on_the_visible_frame_before_handoff() {
+        use smooth_motion::{Motion, Speed, Style};
+        assert_eq!(Frame::Dock.source_flags() & DWM_TNP_RECTSOURCE, 0);
+        assert_ne!(Frame::Rounded.source_flags() & DWM_TNP_RECTSOURCE, 0);
+        let way = Travel::Dock { icon: rect(1680., 1370., 38., 34.), restore: true };
+        for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
+            for style in [Style::Springy, Style::Calm] {
+                let motion = Motion { style, speed, reduced: false };
+                let spring = motion.dock_restore().unwrap();
+                let mut previous = 0.;
+                for i in 1..=100 {
+                    let (at, _) = spring.sample(0., 0., 7680., way.duration(spring) * i as f32 / 100.);
+                    assert!((previous..=7680.).contains(&at));
+                    previous = at;
+                }
+                assert!(7680. - previous < 0.5);
+                assert!(Motion { reduced: true, ..motion }.dock_restore().is_none());
+            }
+        }
+    }
+
     #[test]
     fn dock_point_centres_any_window_on_the_clicked_icon() {
         for window in [rect(0., 0., 3440., 1440.), rect(-42., 150., 540., 970.)] {
