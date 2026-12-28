@@ -622,7 +622,7 @@ impl Overlay {
     }
 
     pub fn dock_window(&mut self, h: isize, icon: Rect, motion: Motion, restore: bool) -> bool {
-        let Some(spring) = (if restore { motion.follow() } else { motion.sink() }) else { return false };
+        let Some(spring) = (if restore { motion.dock_restore() } else { motion.sink() }) else { return false };
         if self.overview_only || self.side != Side::Here || self.returning.is_some() || self.cargo.is_some() || self.transit.is_some() {
             return false;
         }
@@ -634,11 +634,8 @@ impl Overlay {
         self.dock = None;
         self.thumbs_at = None;
         self.thumbs_for.clear();
-        if !self.thumbs.dock(h, frame, px(icon, self.scale), spring, restore) {
-            return false;
-        }
-        let now = Instant::now();
-        let handoff = now + Duration::from_secs_f32(spring.settle(if restore { 0.002 } else { 0.04 }));
+        let Some(seconds) = self.thumbs.dock(h, frame, px(icon, self.scale), spring, restore) else { return false };
+        let handoff = Instant::now() + Duration::from_secs_f32(seconds);
         let end = handoff + Duration::from_millis(if restore { 380 } else { 90 });
         if !restore && !window.suppress() {
             self.thumbs.clear();
