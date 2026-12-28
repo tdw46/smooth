@@ -1447,11 +1447,11 @@ impl Overlay {
                         flight.ready = frame.map(|r| (r, now));
                     }
                 }
-                if !flight.restoring || flight.ready.is_some_and(|(_, at)| now.duration_since(at) >= Duration::from_millis(32)) {
-                    let fade = Duration::from_millis(68);
+                if !flight.restoring || flight.ready.is_some_and(|(_, at)| now.duration_since(at) >= Duration::from_millis(108)) {
+                    let fade = Duration::from_millis(if flight.restoring { 94 } else { 68 });
                     flight.fading = true;
                     if self.thumbs.fade_dock(fade.as_secs_f32()).is_ok() {
-                        flight.end = now + fade;
+                        flight.end = Instant::now() + fade;
                     } else {
                         flight.end = now;
                     }
