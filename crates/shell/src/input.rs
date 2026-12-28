@@ -197,6 +197,7 @@ impl App {
                         let Pressed::Window(handle, _) = *pressed else { return };
                         let Some(mut preview) = self.shown.cargo.or_else(|| self.screens[n].preview(handle, (*px, *py))) else { return };
                         if self.shown.cargo.is_none() {
+                            self.finish_desktop_drop();
                             self.st.shelf.hold = Some(self.st.shelf.amount);
                         }
                         let over = match self.overview_hit(sx, sy) {
@@ -205,10 +206,7 @@ impl App {
                         };
                         self.shelf_hover(over);
                         preview.at = self.last;
-                        for screen in &mut self.screens {
-                            let _ = screen.drag_preview(&self.st, preview);
-                        }
-                        self.shown.cargo = Some(preview);
+                        self.follow_preview(preview);
                         self.point(n, Some((x, y)));
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
@@ -221,7 +219,7 @@ impl App {
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
                         self.grab = Grab::Window;
-                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
+                        self.shown.cargo = Some(Cargo { zoom: 1., win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
                         self.haul();
                     }
                     _ => {}
@@ -530,10 +528,7 @@ impl App {
                         if let Some(target) = self.overview_hit(sx, sy) {
                             match target {
                                 Act::Desktop(id) if id != self.st.mission.data.current => {
-                                    for screen in &mut self.screens {
-                                        screen.sent_preview();
-                                    }
-                                    self.request_desktop(crate::desktops::Request::Move(*handle, *pid, id));
+                                    self.drop_on_desktop(*handle, *pid, id, util::monitor_at(sx, sy));
                                 }
                                 Act::Shelf(crate::shelf::Action::Open(id)) => self.shelf_drop(*handle, *pid, id),
                                 Act::Shelf(crate::shelf::Action::New) => self.shelf_drop(*handle, *pid, 0),

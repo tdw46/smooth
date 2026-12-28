@@ -51,6 +51,8 @@ pub struct Shelf {
     pub target: Option<u8>,
     pub glass: crate::views::spaces::Cache,
     spring: Option<Animated>,
+    clock: Option<std::sync::mpsc::SyncSender<()>>,
+    zoom: Option<Animated>,
 }
 
 impl Shelf {
@@ -72,6 +74,31 @@ impl Shelf {
         false
     }
 
+    fn request_frame(&mut self, link: &crate::jobs::Link) -> bool {
+        use std::sync::mpsc::{sync_channel, TrySendError};
+        use std::time::Duration;
+        if self.clock.is_none() {
+            let (tx, rx) = sync_channel(1);
+            let link = link.clone();
+            let run = move || {
+                while rx.recv().is_ok() {
+                    let start = Instant::now();
+                    if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || start.elapsed() < Duration::from_millis(1) {
+                        std::thread::sleep(Duration::from_millis(8));
+                    }
+                    link.send(crate::jobs::Msg::ShelfFrame);
+                }
+            };
+            if std::thread::Builder::new().name("Spaces frames".into()).spawn(run).is_err() {
+                return false;
+            }
+            self.clock = Some(tx);
+        }
+        !matches!(self.clock.as_ref().unwrap().try_send(()), Err(TrySendError::Disconnected(_)))
+    }
+    pub(crate) fn moving(&self) -> bool {
+        self.spring.is_some()
+    }
     pub(crate) fn advance(&mut self, now: Instant) -> bool {
         let Some(s) = &self.spring else { return false };
         if s.settled(now) {
@@ -117,11 +144,49 @@ impl App {
         }
     }
 
-    pub fn shelf_frame(&mut self) {
-        if self.st.shelf.advance(Instant::now()) {
-            self.after(Tick::Shelf, 15)
+    fn next_frame(&mut self) {
+        if self.st.shelf.moving() || self.st.shelf.zoom.is_some() {
+            if !self.waiting(Tick::Shelf) {
+                let paced = self.st.shelf.request_frame(&self.link);
+                self.after(Tick::Shelf, if paced { 40 } else { 8 });
+            }
+        } else {
+            self.st.shelf.clock = None;
         }
-        self.dirty |= topic::VIEW;
+    }
+
+    pub fn follow_preview(&mut self, mut c: crate::overlay::Cargo) {
+        let now = Instant::now();
+        let tile = self.screen(smooth_platform::util::monitor_at(c.at.0, c.at.1)).and_then(|s| s.desktop_tile(None));
+        let target = tile.map_or(1., |r| c.target_zoom(r));
+        let zoom = self.st.shelf.zoom.get_or_insert_with(|| Animated::new(c.zoom));
+        if zoom.target() != target {
+            zoom.go(now, target, self.motion.follow());
+        }
+        c.zoom = zoom.value(now).clamp(0.01, 1.);
+        if zoom.settled(now) {
+            self.st.shelf.zoom = None;
+        }
+        for screen in &mut self.screens {
+            let _ = screen.drag_preview(&self.st, c);
+        }
+        self.shown.cargo = Some(c);
+        self.next_frame();
+    }
+
+    pub fn shelf_frame(&mut self) {
+        self.cancel(Tick::Shelf);
+        let redraw = self.st.shelf.moving();
+        self.st.shelf.advance(Instant::now());
+        if redraw {
+            self.dirty |= topic::SHELF;
+        }
+        if let Some(c) = self.shown.cargo.filter(|_| self.panel() == Some(&What::Overview)) {
+            self.follow_preview(c);
+        } else {
+            self.st.shelf.zoom = None;
+            self.next_frame();
+        }
     }
 
     pub fn shelf_hover(&mut self, over: Option<Action>) {

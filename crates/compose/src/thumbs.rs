@@ -95,6 +95,7 @@ struct Pic {
     /// The place it was given, and the part of it that it fills.
     at: Rect,
     fills: Rect,
+    natural: (f32, f32),
     k: f32,
     id: isize,
     /// Only with rounded corners.
@@ -400,6 +401,36 @@ impl Thumbs {
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
         self.present(list, radius, None);
     }
+    pub fn reflow(&mut self, list: &[(isize, Rect)]) -> bool {
+        if !self.healthy() || self.wanted.len() != list.len() || !self.wanted.iter().zip(list).all(|(a, b)| a.0 == b.0) {
+            return false;
+        }
+        if self.wanted == list {
+            return true;
+        }
+        let mut slots = self.wanted.iter().zip(list);
+        for pic in &mut self.shown {
+            let Some((_, &(_, at))) = slots.find(|(old, _)| **old == (pic.source, pic.at)) else {
+                self.recover();
+                return false;
+            };
+            if pic.at != at {
+                pic.at = at;
+                (pic.k, pic.fills) = fit(at, pic.natural);
+                if pic.position().is_err() {
+                    self.recover();
+                    return false;
+                }
+            }
+        }
+        if self.tree.as_ref().is_some_and(|tree| unsafe { tree.dev.Commit() }.is_err()) {
+            self.recover();
+            return false;
+        }
+        self.wanted.copy_from_slice(list);
+        true
+    }
+
     pub fn stretch(&mut self, list: &[(isize, Rect)]) -> bool {
         if self.shown.is_empty() {
             self.apply(list, 8., Frame::Rounded);
@@ -445,13 +476,7 @@ impl Thumbs {
             surface.EndDraw()?;
             let visual = t.dev.CreateVisual()?;
             visual.SetContent(&surface)?;
-            visual.SetTransform2(&Matrix3x2 {
-                M11: 1. / p.k,
-                M22: 1. / p.k,
-                M31: ((p.fills.w - w as f32) * 0.5).round() / p.k,
-                M32: (p.fills.h - (badge.size * 0.66 + 2.) * scale).round() / p.k,
-                ..Default::default()
-            })?;
+            visual.SetTransform2(&p.label_matrix(&badge))?;
             if animate {
                 let alpha = t.dev.CreateAnimation()?;
                 alpha.AddCubic(0., 0., 0., 0., 0.)?;
@@ -485,15 +510,16 @@ impl Thumbs {
         }
     }
 
-    pub fn carry(&mut self, key: (isize, Rect), delta: (f32, f32), spring: Option<smooth_motion::Spring>) -> Result<bool> {
+    pub fn carry(&mut self, key: (isize, Rect), from: Rect, landing: Option<(Rect, smooth_motion::Spring)>) -> Result<bool> {
         let Some(p) = self.shown.iter_mut().rfind(|p| (p.source, p.at) == key) else { return Ok(false) };
+        let zoom = from.w / p.at.w.max(1.);
+        let q = from.center(p.fills.w * zoom, p.fills.h * zoom);
         let Some((t, page)) = self.tree.as_ref().zip(p.page.as_ref()) else {
             let saved = p.fills;
-            if spring.is_none() {
-                p.fills = saved.offset(delta.0, delta.1);
-            }
+            p.fills = landing.map_or(q, |(target, _)| fit(target, p.natural).1);
             p.put();
             p.fills = saved;
+            p.lifted = true;
             return Ok(true);
         };
         unsafe {
@@ -502,12 +528,24 @@ impl Thumbs {
                 t.host.AddVisual(page, false, None)?;
                 p.lifted = true;
             }
-            if let Some(s) = spring {
-                page.SetOffsetX(&spring_curve(t, delta.0, 0., s)?)?;
-                page.SetOffsetY(&spring_curve(t, delta.1, 0., s)?)?;
+            if let Some((target, s)) = landing {
+                let (k, end) = fit(target, p.natural);
+                let matrix = t.dev.CreateMatrixTransform()?;
+                let scale = spring_curve(t, p.k * zoom, k, s)?;
+                matrix.SetMatrixElement(0, 0, &scale)?;
+                matrix.SetMatrixElement(1, 1, &scale)?;
+                matrix.SetMatrixElement(2, 0, &spring_curve(t, q.x, end.x, s)?)?;
+                matrix.SetMatrixElement(2, 1, &spring_curve(t, q.y, end.y, s)?)?;
+                page.SetTransform(&matrix)?;
+                if target != p.at {
+                    if let Some((_, label)) = &p.label {
+                        let effect = t.dev.CreateEffectGroup()?;
+                        effect.SetOpacity(&spring_curve(t, 1., 0., s)?)?;
+                        label.SetEffect(&effect)?;
+                    }
+                }
             } else {
-                page.SetOffsetX2(delta.0)?;
-                page.SetOffsetY2(delta.1)?;
+                page.SetTransform2(&Matrix3x2 { M11: p.k * zoom, M22: p.k * zoom, M31: q.x, M32: q.y, ..Default::default() })?;
             }
             t.dev.Commit()?;
         }
@@ -517,14 +555,12 @@ impl Thumbs {
     pub fn lower(&mut self) {
         for p in self.shown.iter_mut().filter(|p| p.lifted) {
             p.lifted = false;
-            if let Some(page) = &p.page {
+            if let Some((_, label)) = &p.label {
                 unsafe {
-                    let _ = page.SetOffsetX2(0.);
-                    let _ = page.SetOffsetY2(0.);
+                    let _ = label.SetEffect(None::<&IDCompositionEffect>);
                 }
-            } else {
-                p.put();
             }
+            p.put();
         }
         if let Some(t) = &self.tree {
             for p in &self.shown {
@@ -692,9 +728,7 @@ impl Thumbs {
                 return None;
             }
             let (w, h) = (size.cx as f32, size.cy as f32);
-            let k = (at.w / w).min(at.h / h).min(1.0);
-            let q = at.center((w * k).round(), (h * k).round());
-            let q = rect(q.x.round(), q.y.round(), q.w, q.h);
+            let (k, q) = fit(at, (w, h));
             let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
             if frame != Frame::Plain {
                 if let (Some(f), Some(t)) = (shared(), self.tree()) {
@@ -740,7 +774,7 @@ impl Thumbs {
                         };
                         if let Ok(page) = place(t, &content, q, k, (w, h), if bands.is_empty() { radius } else { 0. }) {
                             let _ = DwmUnregisterThumbnail(plain);
-                            return Some(Pic { label: None, lifted: false, source: src, at, fills: q, k, id, page: Some(page), bands, extra });
+                            return Some(Pic { label: None, lifted: false, source: src, at, fills: q, natural: (w, h), k, id, page: Some(page), bands, extra });
                         }
                         for key in extra {
                             let _ = DwmUnregisterThumbnail(key);
@@ -749,14 +783,30 @@ impl Thumbs {
                     }
                 }
             }
-            let p = Pic { label: None, lifted: false, source: src, at, fills: q, k, id: plain, page: None, bands: Vec::new(), extra: Vec::new() };
+            let p = Pic { label: None, lifted: false, source: src, at, fills: q, natural: (w, h), k, id: plain, page: None, bands: Vec::new(), extra: Vec::new() };
             p.put();
             Some(p)
         }
     }
 }
 
+fn fit(at: Rect, (w, h): (f32, f32)) -> (f32, Rect) {
+    let k = (at.w / w).min(at.h / h).min(1.0);
+    let q = at.center((w * k).round(), (h * k).round());
+    (k, rect(q.x.round(), q.y.round(), q.w, q.h))
+}
+
 impl Pic {
+    fn label_matrix(&self, badge: &Caption) -> Matrix3x2 {
+        let w = (badge.width * badge.scale).ceil();
+        Matrix3x2 {
+            M11: 1. / self.k,
+            M22: 1. / self.k,
+            M31: ((self.fills.w - w) * 0.5).round() / self.k,
+            M32: (self.fills.h - (badge.size * 0.66 + 2.) * badge.scale).round() / self.k,
+            ..Default::default()
+        }
+    }
     fn moved(mut self, at: Rect) -> Pic {
         if self.at == at {
             return self;
@@ -767,16 +817,22 @@ impl Pic {
         self
     }
     fn put(&self) {
+        let _ = self.position();
+    }
+    fn position(&self) -> Result<()> {
         let q = self.fills;
         unsafe {
-            let _ = match &self.page {
+            if let Some((badge, visual)) = &self.label {
+                visual.SetTransform2(&self.label_matrix(badge))?;
+            }
+            match &self.page {
                 Some(v) => v.SetTransform2(&Matrix3x2 { M11: self.k, M12: 0.0, M21: 0.0, M22: self.k, M31: q.x, M32: q.y }),
                 None => {
                     let to = RECT { left: q.x as i32, top: q.y as i32, right: q.right() as i32, bottom: q.bottom() as i32 };
                     let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION, rcDestination: to, fVisible: true.into(), ..Default::default() };
                     DwmUpdateThumbnailProperties(self.id, &p)
                 }
-            };
+            }
         }
     }
 }
@@ -900,7 +956,19 @@ mod tests {
 
     #[test]
     fn overview_stacks_by_native_depth_even_when_reusing_previews() {
-        let pic = |source, y| Pic { label: None, lifted: false, source, at: rect(0., y, 120., 80.), fills: Rect::default(), k: 1., id: 0, page: None, bands: Vec::new(), extra: Vec::new() };
+        let pic = |source, y| Pic {
+            label: None,
+            lifted: false,
+            source,
+            at: rect(0., y, 120., 80.),
+            fills: Rect::default(),
+            natural: (120., 80.),
+            k: 1.,
+            id: 0,
+            page: None,
+            bands: Vec::new(),
+            extra: Vec::new(),
+        };
         let pages = [pic(10, 8.), pic(20, 8.), pic(20, 200.), pic(30, 200.), pic(10, 200.)];
         let stack = |ids: &[isize]| {
             let order = ids.iter().map(|&h| (h, Rect::default())).collect::<Vec<_>>();
@@ -910,6 +978,15 @@ mod tests {
         assert_eq!(stack(&[20, 10, 30]), [3, 4, 2]);
         assert_eq!(stack(&[30, 99, 10]), [4, 3]);
         assert!(stack(&[]).is_empty());
+    }
+
+    #[test]
+    fn resizing_uses_the_original_source_aspect_and_center() {
+        let natural = (960., 540.);
+        let full = rect(100., 200., 1000., 600.);
+        assert_eq!(fit(full, natural), (1., rect(120., 230., 960., 540.)));
+        assert_eq!(fit(rect(0., 0., 480., 400.), natural), (0.5, rect(0., 65., 480., 270.)));
+        assert_eq!(fit(rect(0., 0., 900., 270.), natural), (0.5, rect(210., 0., 480., 270.)));
     }
 
     #[test]

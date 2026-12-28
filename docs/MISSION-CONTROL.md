@@ -7,7 +7,7 @@ Turn on **Win+Tab** under Settings → Shortcuts. Press Win+Tab to open the over
 - Click a desktop at the top to switch, or use Win+Ctrl+Left/Right with Mission Control enabled. Outgoing previews recede, the wallpaper crossfades and incoming previews spring into place. Select **+** to create and switch to a new desktop. Windows Task View remains the place to delete or reorder desktops.
 - Desktop previews use Windows wallpaper paths, miniature windows and app icons. When no separate picture is available, they share the monitor wallpaper. Windows can withhold previews of protected or off-desktop apps. The wallpaper gradually blurs as it approaches the picker from below and reaches full frost at the lower edge of the previews. The transition spans 16% of the display height, bounded between 108 and 216 logical pixels. In Fill mode, both ends of the crossfade use the full physical display bounds. The image is centered horizontally, with one third of any vertical excess cropped from the top and the rest from the bottom. Animated backgrounds use a static frame. Switches initiated by external apps or Windows Task View use the system transition.
 - Click a desktop name or right-click a desktop to edit it. F2 edits the active desktop. Enter saves to Windows. Escape cancels. The name is reread from Windows. An external rename during editing cancels the conflicting write.
-- Drag a preview onto another desktop to move the window. Windows can restrict elevated, pinned and protected windows.
+- Drag a preview toward a desktop to shrink it around the grab point. Moving away restores its size. Drop on another desktop to spring into the scaled window location before the native move. Releasing elsewhere brings the preview home. Windows can restrict elevated, pinned and protected windows.
 - Use Tab or the arrow keys and Enter for keyboard navigation. The spring follows Smooth’s animation settings and Windows reduced motion.
 
 ## Implementation and verification
@@ -20,7 +20,7 @@ Run the workspace tests and Clippy. The ignored tests named `native_desktop_snap
 
 ## Spaces
 
-Open Mission Control and click **Spaces ⌄**. The label stays fixed while the glass row opens and the spread makes room. The row starts collapsed on every visit. Dragging an app preview over the label also opens it. You can move off the label and onto a layout without losing the drag.
+Open Mission Control and click **Spaces ⌄**. The label stays fixed while the glass row opens and the spread makes room. The row starts collapsed on every visit. Opening or closing it keeps windows in their existing rows. The desktop strip and live previews follow the same spring, paced by the Windows compositor. Reduced motion snaps directly to the target. Dragging an app preview over the label also opens it. You can move off the label and onto a layout without losing the drag.
 
 - With [session saving](REFRACT-PLAN.md#resume-previous-session) enabled, **Previous session** appears above the layouts when a prior sign-in has windows available. Restore is explicit and uses none of the nine slots.
 - **Save current space** preselects up to nine restored, resizable windows on the active Windows desktop. Click windows to change the selection. Right-click a window to make it primary. Enter a name, optionally enable Quiet and press Save or Enter.
@@ -29,7 +29,7 @@ Open Mission Control and click **Spaces ⌄**. The label stays fixed while the g
 - Right-click a layout to rename, update, duplicate or delete it. Update starts with the current arrangement and keeps explicit folders and links. Review the selection before saving. Delete requires confirmation and leaves apps running.
 - Escape cancels a drag or edit, collapses the row, then dismisses Mission Control. Reduced motion makes expansion instant. The glass uses a cached sample of each display's wallpaper.
 
-The render command accepts `--render mission out.png spaces=open windows=3`. Use `closed`, `new`, `menu` or `drop` for the other sample states. The native overview fixture checks the label, animated layout, drop regions, right-click controls and pagination.
+The render command accepts `--render mission out.png spaces=open windows=3`. Add `elapsed=90` to sample the default spring 90 milliseconds into opening or closing. Use `closed`, `new`, `menu` or `drop` for the other sample states. The native overview fixture checks the label, animated layout, drop regions, right-click controls and pagination.
 
 ## Attribution
 

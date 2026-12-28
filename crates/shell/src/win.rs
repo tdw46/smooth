@@ -99,7 +99,7 @@ fn real_window_glides_to_a_zone() {
     let mut frames = 0;
     for (x, y) in [(m.x + 1, m.y + m.h / 2), (m.x + m.w - 1, m.y + 1), (m.x + m.w / 2, m.y + m.h / 2)] {
         let to = wins::landing(h, x, y, Some((false, 60))).unwrap();
-        let drag = Cargo { win: h, at: (x, y), grip: (40., 30.), home: Default::default(), to: Some(to) };
+        let drag = Cargo { zoom: 1., win: h, at: (x, y), grip: (40., 30.), home: Default::default(), to: Some(to) };
         overlay.haul(&st, Motion::default(), Some(&drag), 0).unwrap();
         if frames == 0 && st.look.transparency {
             overlay.check_snap_glass();

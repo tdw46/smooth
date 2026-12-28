@@ -143,9 +143,13 @@ pub struct Layer {
 impl Layer {
     /// Paint `w`×`h` DIPs at `scale`. The surface is reused while the size stays the same.
     pub fn paint(&self, w: f32, h: f32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<()> {
+        self.paint_top(w, h, scale, h, draw)
+    }
+    pub fn paint_top(&self, w: f32, h: f32, scale: f32, bottom: f32, draw: impl FnOnce(&mut Painter)) -> Result<()> {
         let px = ((w * scale).ceil().max(1.0) as i32, (h * scale).ceil().max(1.0) as i32);
         unsafe {
             let mut slot = self.surface.borrow_mut();
+            let partial = slot.is_some() && !self.stale() && self.size.get() == px && bottom < h;
             if slot.is_none() {
                 let s = self.gfx.surfaces.CreateDrawingSurface(Size { Width: px.0 as f32, Height: px.1 as f32 }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)?;
                 self.brush.SetSurface(&s)?;
@@ -163,7 +167,8 @@ impl Layer {
             }
             self.visual.SetSize(Vector2 { X: px.0 as f32, Y: px.1 as f32 })?;
             let mut at = POINT::default();
-            let dc: ID2D1DeviceContext = interop.BeginDraw(None, &mut at)?;
+            let region = windows::Win32::Foundation::RECT { left: 0, top: 0, right: px.0, bottom: ((bottom * scale).ceil() as i32).clamp(1, px.1) };
+            let dc: ID2D1DeviceContext = interop.BeginDraw(partial.then_some(&region as *const _), &mut at)?;
             dc.SetDpi(96.0, 96.0);
             let base = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: at.x as f32, M32: at.y as f32 };
             dc.SetTransform(&base);
