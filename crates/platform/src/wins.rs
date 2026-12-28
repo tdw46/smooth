@@ -750,7 +750,7 @@ impl DockWindow {
     pub fn restored_frame(&self) -> Option<Rect> {
         let w = hwnd(self.h);
         unsafe {
-            if identity(w)? != self.owner || IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() || cloaked(w) {
+            if identity(w)? != self.owner || IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() || cloaked(w) || windows::Win32::Graphics::Gdi::GetUpdateRect(w, None, false).as_bool() {
                 return None;
             }
             let mut r = RECT::default();

@@ -196,6 +196,13 @@ fn bend(band: usize, height: f32, anchor: f32, target: f32) -> [(i32, i32, f32);
     [(1, 0, anchor * slope / height), (3, 0, anchor * offset), (1, 3, slope / height), (3, 3, offset), (1, 1, y / height), (3, 1, pull(start) - start * y)]
 }
 
+fn pinch(time: f32, duration: f32, peak: f32) -> (f32, f32) {
+    let (p, speed) = if time < peak { (time / peak, 1. / peak) } else { ((duration - time) / (duration - peak), -1. / (duration - peak)) };
+    let x = p.clamp(0., 1.);
+    let q = x * x * (3. - 2. * x);
+    (q * q, 12. * q * x * (1. - x) * speed)
+}
+
 fn genie(t: &Tree, pic: &Pic, icon: Rect, duration: f32, restore: bool) -> Result<()> {
     let h = pic.fills.h / pic.k;
     let anchor = (icon.cx() - pic.fills.x) / pic.k;
@@ -207,9 +214,14 @@ fn genie(t: &Tree, pic: &Pic, icon: Rect, duration: f32, restore: bool) -> Resul
                 let curve = t.dev.CreateAnimation()?;
                 let peak = duration * if restore { 0.32 } else { 0.68 };
                 let amp = amplitude * 7.5;
-                curve.AddCubic(0., value, 0., 3. * amp / peak.powi(2), -2. * amp / peak.powi(3))?;
-                let tail = duration - peak;
-                curve.AddCubic(peak as f64, value + amp, 0., -3. * amp / tail.powi(2), 2. * amp / tail.powi(3))?;
+                let step = duration / 32.;
+                for i in 0..32 {
+                    let time = i as f32 * step;
+                    let (a, v) = pinch(time, duration, peak);
+                    let (b, w) = pinch(time + step, duration, peak);
+                    let slope = (b - a) / step;
+                    curve.AddCubic(time as f64, value + amp * a, amp * v, amp * (3. * slope - 2. * v - w) / step, amp * (v + w - 2. * slope) / (step * step))?;
+                }
                 curve.End(duration as f64, value)?;
                 matrix.SetMatrixElement(row, col, &curve)?;
             }
@@ -532,12 +544,16 @@ impl Thumbs {
                 const DWM_TNP_FREEZE: u32 = 0x10_0000;
                 let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_FREEZE, ..Default::default() };
                 let _ = DwmUpdateThumbnailProperties(pic.id, &p);
-                if let (Some(t), Some((_, first))) = (&self.tree, pic.bands.first()) {
+                if let (Some(t), Some((band, first))) = (&self.tree, pic.bands.first()) {
+                    pic.put();
+                    let _ = band.SetEffect(None::<&IDCompositionEffect>);
                     let _ = first.SetClip(None::<&IDCompositionClip>);
                     for (_, clip) in &pic.bands[1..] {
                         let _ = clip.RemoveAllVisuals();
                     }
-                    let _ = t.dev.Commit();
+                    if t.dev.Commit().is_ok() {
+                        let _ = t.dev.WaitForCommitCompletion();
+                    }
                 }
             }
         }
@@ -825,6 +841,16 @@ mod tests {
                 assert!(7680. - previous < 0.5);
                 assert!(Motion { reduced: true, ..motion }.dock_restore().is_none());
             }
+        }
+    }
+
+    #[test]
+    fn genie_releases_the_frame_before_the_native_handoff() {
+        for peak in [0.32, 0.68] {
+            assert_eq!(pinch(0., 1., peak), (0., 0.));
+            assert_eq!(pinch(peak, 1., peak), (1., 0.));
+            assert_eq!(pinch(1., 1., peak), (0., 0.));
+            assert!(pinch(0.99, 1., peak).0 * 7.5 * 7680. < 0.5);
         }
     }
 
