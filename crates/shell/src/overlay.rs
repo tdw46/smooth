@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::Lens;
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{
-    glass::{fade, go, Crossfade},
+    glass::{fade, go, Crossfade, Optics},
     thumbs::{Travel, PICKER_LIFT},
 };
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
@@ -335,13 +335,13 @@ impl Overlay {
         };
         let look = &st.cfg.look;
         let frost = look.island_liquid && !solid && smooth_platform::util::win11();
-        let bar = if frost {
-            Backdrop::liquid(&self.gfx, look.island_blur * 18. * self.scale, st.pal.dark).unwrap_or_else(|_| backdrop.clone())
-        } else {
-            backdrop.clone()
-        };
+        let optics = Optics { frost: look.island_blur, refraction: look.glass_refraction, aberration: look.glass_aberration, rim: look.glass_rim, saturation: look.glass_saturation };
+        let material = |band| if frost { Backdrop::liquid(&self.gfx, self.scale, band, optics).unwrap_or_else(|_| backdrop.clone()) } else { backdrop.clone() };
+        let bar = material(22.);
+        let backdrop = material(64.);
         self.island_style = Some(GlassStyle::new(&self.gfx, bar, self.scale, Self::shadow(st) * look.island_shadow)?);
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        let panel_shadow = if matches!(backdrop, Backdrop::Liquid(_)) { look.island_shadow } else { 1. };
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st) * panel_shadow)?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for (_, s) in &mut self.bar {
             s.redo(&cx, self.island_style.as_ref().unwrap_or(&self.style))?;
@@ -924,7 +924,7 @@ impl Overlay {
                     if zone.is_some() && st.look.transparency && !matches!(self.style.backdrop, Backdrop::Solid) {
                         if self.optics.is_none() {
                             f.snap_optics(false)?;
-                            self.optics = SnapOptics::start(self.show, &self.m, st.pal.dark, f.shape(Instant::now()));
+                            self.optics = SnapOptics::start(self.show, &self.m, st, f.shape(Instant::now()));
                         }
                     } else {
                         self.optics = None;
@@ -1437,11 +1437,13 @@ impl SnapOptics {
         rf_glass::GlassOptions { shape: Some([r.x, r.y, r.w, r.h]), radius_px: Some(shape.radius), cut_corners: true, ..rf_glass::GlassOptions::window(self.dark) }
     }
 
-    fn start(overlay: isize, m: &Monitor, dark: bool, shape: Shape) -> Option<Self> {
+    fn start(overlay: isize, m: &Monitor, st: &State, shape: Shape) -> Option<Self> {
+        let dark = st.pal.dark;
+        let look = &st.cfg.look;
         let host = win::tooltip_host(0, m.x, m.y, m.w, m.h).ok()?;
         let mut lens = Self { host, overlay, dark, live: false, last: [0.; 5] };
-        rf_glass::set_look(rf_glass::LookParams { frost: 50., tint: 60., refraction: 100., saturation: 60. });
-        rf_glass::set_liquid(true, false, 100, 60);
+        rf_glass::set_look(rf_glass::LookParams { frost: look.island_blur * 100., tint: 60., refraction: look.glass_refraction * 100., saturation: look.glass_saturation * 100. });
+        rf_glass::set_liquid(true, false, (look.glass_aberration * 100.).round() as u8, (look.glass_rim * 100.).round() as u8);
         rf_glass::exclude_from_capture(overlay, true);
         if !rf_glass::attach_with(host, lens.options(shape)) {
             return None;
@@ -1748,15 +1750,30 @@ mod tests {
         let m = smooth_platform::util::monitors().remove(0);
         let gfx = Gfx::new().unwrap();
         let mut st = crate::render::demo(true, None, None);
-        for sigma in [0., 9., 18.] {
-            let material = Backdrop::liquid(&gfx, sigma, true).unwrap();
+        for (frost, aberration) in [(0., 0.), (0.5, 1.), (1., 0.5)] {
+            let material = Backdrop::liquid(&gfx, 1., 36., Optics { frost, refraction: 1., aberration, saturation: 0.6, rim: 0.6 }).unwrap();
             let style = GlassStyle::new(&gfx, material, 1., 0.32).unwrap();
-            Glass::new(&gfx, (320., 48.)).unwrap().style(&style, &st.pal).unwrap();
+            let glass = Glass::new(&gfx, (320., 48.)).unwrap();
+            glass.style(&style, &st.pal).unwrap();
+            assert!(glass.has_optics());
         }
         st.switch.truncate(4);
         assert!(!st.switch.is_empty());
         let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
         overlay.restyle(&st, Motion::default(), false, None).unwrap();
+        let memory = Shown { panel: Some(Panel { what: What::Widget(Island::Memory), monitor: m.id, from: rect(100., 540., 100., 36.) }), ..Default::default() };
+        let instant = Motion { reduced: true, ..Default::default() };
+        overlay.refresh(&st, instant, &memory, u32::MAX).unwrap();
+        assert!(overlay.pop.as_ref().unwrap().glass.has_optics());
+        assert!(overlay.bar.iter().all(|(_, s)| s.glass.has_optics()));
+        overlay.restyle(&st, instant, true, None).unwrap();
+        assert!(!overlay.pop.as_ref().unwrap().glass.has_optics());
+        st.cfg.look.island_liquid = false;
+        overlay.restyle(&st, instant, false, None).unwrap();
+        assert!(matches!(overlay.style.backdrop, Backdrop::Live));
+        st.cfg.look.island_liquid = true;
+        overlay.restyle(&st, instant, false, None).unwrap();
+        overlay.refresh(&st, instant, &Shown::default(), u32::MAX).unwrap();
         let shown = Shown { panel: Some(Panel { what: What::Switcher, monitor: m.id, from: Rect::default() }), ..Default::default() };
         let motion = Motion::default();
         overlay.thumbs.spring_in((100., 100.), 0.8, motion.switcher().unwrap()).unwrap();

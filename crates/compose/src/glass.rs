@@ -34,20 +34,65 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
-    Liquid(CompositionBrush),
+    Liquid(Rc<Liquid>),
     Solid,
 }
 
+pub struct Liquid {
+    fill: CompositionBrush,
+    edges: Vec<CompositionEffectFactory>,
+    band: f32,
+    channels: usize,
+    rim: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Optics {
+    pub frost: f32,
+    pub refraction: f32,
+    pub aberration: f32,
+    pub saturation: f32,
+    pub rim: f32,
+}
+
+fn profile(t: f32) -> f32 {
+    let height = |x: f32| (1. - (1. - x).powi(4)).max(0.).sqrt().sqrt();
+    let x = t.clamp(0.001, 1.);
+    let angle = ((height((x + 0.001).min(1.)) - height(x)) * 2300.).atan();
+    (angle - (angle.sin() / 1.5).asin()).tan()
+}
+
+const CHANNELS: [&HSTRING; 3] = [h!("red"), h!("green"), h!("blue")];
+
+impl Liquid {
+    fn edges(c: &Compositor, sources: &[IGraphicsEffectSource], band: f32, optics: Optics) -> Result<Vec<CompositionEffectFactory>> {
+        let mut edges = vec![];
+        if optics.refraction == 0. {
+            return Ok(edges);
+        }
+        for (axis, far) in [(0, false), (0, true), (1, false), (1, true)] {
+            let fx = Effect::refract(sources, axis, far, band, 0.42 * optics.refraction, optics.aberration * 0.21)?;
+            edges.push(c.CreateEffectFactory(&fx)?);
+        }
+        Ok(edges)
+    }
+}
+
 impl Backdrop {
-    pub fn liquid(gfx: &Rc<Gfx>, sigma: f32, dark: bool) -> Result<Self> {
+    pub fn liquid(gfx: &Rc<Gfx>, scale: f32, band: f32, optics: Optics) -> Result<Self> {
         let c = &gfx.compositor;
         let host = c.CreateHostBackdropBrush()?;
-        let src = CompositionEffectSourceParameter::Create(h!("islands"))?.cast::<IGraphicsEffectSource>()?;
-        let src = if sigma > 0. { Effect::blur(src, sigma.min(64.)).cast::<IGraphicsEffectSource>()? } else { src };
-        let vivid = Effect::saturation(src, if dark { 1.42 } else { 1.25 });
+        let src = CompositionEffectSourceParameter::Create(h!("glass"))?.cast::<IGraphicsEffectSource>()?;
+        let sigma = (3. + 16. * optics.frost) * scale;
+        let blurred = Effect::blur(src, sigma.min(64.)).cast::<IGraphicsEffectSource>()?;
+        let vivid = Effect::saturation(blurred, 1. + optics.saturation * 0.9);
         let brush = c.CreateEffectFactory(&vivid)?.CreateBrush()?;
-        brush.SetSourceParameter(h!("islands"), &host)?;
-        Ok(Self::Liquid(brush.cast()?))
+        brush.SetSourceParameter(h!("glass"), &host)?;
+        let band = (band * scale).round().max(1.);
+        let channels = if optics.aberration > 0. { 3 } else { 1 };
+        let sources = CHANNELS.into_iter().take(channels).map(|n| CompositionEffectSourceParameter::Create(n)?.cast()).collect::<Result<Vec<_>>>()?;
+        let edges = Liquid::edges(c, &sources, band, optics).unwrap_or_default();
+        Ok(Self::Liquid(Rc::new(Liquid { fill: brush.cast()?, edges, band, channels, rim: optics.rim })))
     }
 }
 
@@ -106,6 +151,7 @@ pub struct Glass {
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    optics: ContainerVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -153,11 +199,17 @@ impl Glass {
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint] {
-            v.StartAnimation(h!("Offset"), &pos3)?;
-            v.StartAnimation(h!("Size"), &size)?;
-            body.Children()?.InsertAtTop(v)?;
-        }
+        let base = c.CreateContainerVisual()?;
+        base.StartAnimation(h!("Offset"), &pos3)?;
+        backdrop.StartAnimation(h!("Size"), &size)?;
+        base.Children()?.InsertAtTop(&backdrop)?;
+        body.Children()?.InsertAtTop(&base)?;
+        tint.StartAnimation(h!("Offset"), &pos3)?;
+        tint.StartAnimation(h!("Size"), &size)?;
+        body.Children()?.InsertAtTop(&tint)?;
+        let optics = c.CreateContainerVisual()?;
+        optics.StartAnimation(h!("Offset"), &pos3)?;
+        body.Children()?.InsertAbove(&optics, &base)?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -184,6 +236,7 @@ impl Glass {
             props,
             backdrop,
             tint,
+            optics,
             shadow,
             rim,
             content,
@@ -204,7 +257,7 @@ impl Glass {
         let v = self.gfx.compositor.CreateSpriteVisual()?;
         v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
         v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
-        self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
+        self.optics.Parent()?.Children()?.InsertAbove(&v, &self.optics)?;
         self.frost.replace(Some(v));
         Ok(())
     }
@@ -215,8 +268,57 @@ impl Glass {
         Ok(x)
     }
 
+    fn install_edges(&self, lens: &Liquid) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let surface = c.CreateVisualSurface()?;
+        surface.SetSourceVisual(&self.backdrop)?;
+        let size = self.expr(h!("Vector2(Max(1, g.w), Max(1, g.h))"))?;
+        surface.StartAnimation(h!("SourceSize"), &size)?;
+        let texture = c.CreateSurfaceBrushWithSurface(&surface)?;
+        let depth = lens.band * 0.47;
+        let peak = profile(0.);
+        let sides = [("g.w", h!("RightInset")), ("g.w", h!("LeftInset")), ("g.h", h!("BottomInset")), ("g.h", h!("TopInset"))];
+        for (i, (factory, (axis, inset))) in lens.edges.iter().zip(sides).enumerate() {
+            let v = c.CreateSpriteVisual()?;
+            v.StartAnimation(h!("Size"), &size)?;
+            let brush = factory.CreateBrush()?;
+            for name in CHANNELS.into_iter().take(lens.channels) {
+                brush.SetSourceParameter(name, &texture)?;
+            }
+            let mask = c.CreateLinearGradientBrush()?;
+            mask.SetMappingMode(CompositionMappingMode::Absolute)?;
+            let stops = mask.ColorStops()?;
+            for j in 0..=12 {
+                let t = j as f32 / 12.;
+                let a = (profile(t) / peak).clamp(0., 1.);
+                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(t, ui_color(Color::WHITE.alpha(a)))?)?;
+            }
+            let point = |d: f32| {
+                let pos = if i % 2 == 0 { format!("{d}") } else { format!("{axis} - {d}") };
+                self.expr(&HSTRING::from(if i < 2 { format!("Vector2({pos}, 0)") } else { format!("Vector2(0, {pos})") }))
+            };
+            mask.StartAnimation(h!("StartPoint"), &point(0.)?)?;
+            mask.StartAnimation(h!("EndPoint"), &point(depth)?)?;
+            let clip = c.CreateInsetClip()?;
+            clip.StartAnimation(inset, &self.expr(&HSTRING::from(format!("Max(0, {axis} - {depth})")))?)?;
+            v.SetClip(&clip)?;
+            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp(({axis} - {depth}) / {depth}, 0, 1)")))?)?;
+            let result = c.CreateMaskBrush()?;
+            result.SetSource(&brush)?;
+            result.SetMask(&mask)?;
+            v.SetBrush(&result)?;
+            self.optics.Children()?.InsertAtTop(&v)?;
+        }
+        Ok(())
+    }
+
+    pub fn has_optics(&self) -> bool {
+        self.optics.Children().and_then(|v| v.Count()).is_ok_and(|n| n == 4)
+    }
+
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
+        self.optics.Children()?.RemoveAll()?;
         match &s.backdrop {
             Backdrop::Live => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
@@ -230,11 +332,17 @@ impl Glass {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) | Backdrop::Liquid(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Liquid(lens) => {
+                self.backdrop.SetBrush(&lens.fill)?;
+                if !lens.edges.is_empty() && self.install_edges(lens).is_err() {
+                    self.optics.Children()?.RemoveAll()?;
+                }
+            }
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live | Backdrop::Liquid(_));
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
@@ -246,12 +354,12 @@ impl Glass {
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
         if let Backdrop::Wallpaper(_) = s.backdrop {
-            self.backdrop.StopAnimation(h!("Offset"))?;
+            self.backdrop.Parent()?.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
-            self.backdrop.SetOffset(Vector3::default())?;
+            self.backdrop.Parent()?.SetOffset(Vector3::default())?;
             self.backdrop.SetSize(self.rim.Size()?)?;
         } else {
-            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            self.backdrop.Parent()?.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
         let tint = c.CreateLinearGradientBrush()?;
@@ -264,10 +372,10 @@ impl Glass {
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        if matches!(s.backdrop, Backdrop::Liquid(_)) {
+        if let Backdrop::Liquid(lens) = &s.backdrop {
             let light = Color::WHITE.mix(p.accent, 0.12);
             for (stop, a) in [(0., 0.32), (0.12, 0.10), (0.48, 0.025), (0.87, 0.055), (1., 0.18)] {
-                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(stop, ui_color(light.alpha(a)))?)?;
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(stop, ui_color(light.alpha(a * lens.rim / 0.6)))?)?;
             }
         } else {
             rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
@@ -443,6 +551,7 @@ impl Glass {
     }
 
     pub fn borderless(&self) -> Result<()> {
+        self.optics.SetIsVisible(false)?;
         self.backdrop.SetIsVisible(false)?;
         self.tint.SetIsVisible(false)?;
         self.shadow.SetIsVisible(false)?;

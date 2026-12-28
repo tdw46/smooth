@@ -1295,7 +1295,12 @@ impl App {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
+        let look = &self.st.cfg.look;
+        if util::win11() {
+            look.glass == Glass::Wallpaper && !look.island_liquid
+        } else {
+            look.glass != Glass::Solid
+        }
     }
     pub fn restyle(&mut self) {
         let solid = self.solid();
@@ -2269,7 +2274,7 @@ impl App {
                 self.gfx.shared.set_family(&now.look.font);
             }
             self.look();
-            if was.look.glass != now.look.glass {
+            if was.look.glass != now.look.glass || was.look.island_liquid != now.look.island_liquid {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);

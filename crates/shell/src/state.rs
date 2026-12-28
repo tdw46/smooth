@@ -134,6 +134,10 @@ pub enum Slide {
     Seek,
     Tint,
     IslandBlur,
+    GlassRefraction,
+    GlassAberration,
+    GlassRim,
+    GlassSaturation,
     IslandShadow,
     IconSize,
 }
