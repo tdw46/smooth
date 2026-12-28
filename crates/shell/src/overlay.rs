@@ -92,11 +92,13 @@ pub struct Scene {
     /// Something belonging to the bar is open.
     pub used: bool,
     pub middle: bool,
+    pub overview: bool,
     pub news: bool,
 }
 impl Side {
     pub fn of(s: Scene) -> Side {
         match s {
+            _ if s.overview => Side::Panel,
             _ if !s.away || s.revealed || s.used => Side::Here,
             _ if s.news => Side::Pill,
             _ if s.middle => Side::Panel,
@@ -123,6 +125,12 @@ pub struct Shown {
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
     pub destination: Option<Landing>,
+}
+
+impl Shown {
+    pub fn browsing_desktops(&self, mission: &crate::desktops::Model) -> bool {
+        self.panel.as_ref().is_some_and(|p| p.what == What::Overview) && !mission.flight.is_some_and(|f| f.direct)
+    }
 }
 
 /// The layers of a screen, from the top.
@@ -215,9 +223,9 @@ impl Overlay {
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
-        root.Children()?.InsertAtTop(&bars)?;
         let panorama = c.CreateContainerVisual()?;
         root.Children()?.InsertAtTop(&panorama)?;
+        root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let tip_host = win::tooltip_host(show, m.x, m.y, m.w, m.h)?;
         let tip_target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(tip_host), false)? };
@@ -1563,9 +1571,27 @@ mod tests {
         }
     }
     #[test]
+    fn islands_retreat_only_for_the_picker_and_return_on_dismissal() {
+        let shown = Shown { panel: Some(Panel { what: What::Overview, monitor: 1, from: Rect::default() }), ..Default::default() };
+        let mut mission = crate::desktops::Model::default();
+        let side = |shown: &Shown, mission: &crate::desktops::Model| Side::of(Scene { middle: true, overview: shown.browsing_desktops(mission), ..Default::default() });
+        assert_eq!(side(&shown, &mission), Side::Panel);
+        for direct in [false, true] {
+            for sent in [false, true] {
+                mission.flight = Some(crate::desktops::Transfer { from: 1, to: 2, direction: 1., sent, direct });
+                assert_eq!(side(&shown, &mission), if direct { Side::Here } else { Side::Panel });
+                assert_eq!(side(&Shown::default(), &mission), Side::Here);
+            }
+        }
+        mission.flight = None;
+        assert_eq!(side(&Shown::default(), &mission), Side::Here);
+    }
+
+    #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
         let away = Scene { away: true, ..Default::default() };
         assert_eq!(Side::of(Scene { news: true, middle: true, ..Default::default() }), Side::Here);
+        assert_eq!(Side::of(Scene { overview: true, revealed: true, news: true, ..Default::default() }), Side::Panel);
         assert_eq!(Side::of(away), Side::Gone);
         assert_eq!(Side::of(Scene { revealed: true, ..away }), Side::Here);
         assert_eq!(Side::of(Scene { used: true, news: true, ..away }), Side::Here);
