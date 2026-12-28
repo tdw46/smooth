@@ -156,6 +156,7 @@ pub enum Act {
     Desktop(u128),
     MissionWindow(isize, u32),
     NameDesktop(u128),
+    RemoveDesktop(u128, bool),
     CreateDesktop,
     ScrollDesktops(isize),
     None,

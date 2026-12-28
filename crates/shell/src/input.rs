@@ -57,6 +57,7 @@ pub enum Pressed {
     Window(isize, u32),
     Desktop(u128),
     Rename(u128),
+    Remove(u128, bool),
     Label(String),
 }
 
@@ -66,6 +67,7 @@ impl Pressed {
             Act::MissionWindow(h, pid) => Self::Window(*h, *pid),
             Act::Desktop(id) => Self::Desktop(*id),
             Act::NameDesktop(id) => Self::Rename(*id),
+            Act::RemoveDesktop(id, confirm) => Self::Remove(*id, *confirm),
             _ => Self::Label(label.to_owned()),
         }
     }

@@ -29,6 +29,9 @@ impl Snapshot {
             name.clone()
         }
     }
+    pub fn removable(&self, id: u128) -> bool {
+        id != 0 && id != self.current && self.desktops.len() > 1 && self.desktops.iter().any(|(k, _)| *k == id) && !self.frames.iter().any(|(_, _, d)| *d == id)
+    }
     pub fn active_index(&self) -> usize {
         self.desktops.iter().position(|d| d.0 == self.current).unwrap_or_default()
     }
@@ -40,6 +43,7 @@ pub struct Model {
     pub walls: HashMap<(u128, isize), Rc<Bitmap>>,
     pub flight: Option<Transfer>,
     pub pending: isize,
+    pub removing: Option<u128>,
     pub editing: Option<(u128, String)>,
     pub offset: usize,
     pub tx: Option<Provider>,
@@ -271,6 +275,7 @@ pub enum Request {
     Switch(u128),
     Create,
     Rename(u128, String, String),
+    Remove(u128, u128),
     Move(isize, u32, u128),
 }
 
@@ -333,12 +338,22 @@ fn apply(command: Request) -> Option<()> {
                 return None;
             }
         }
+        Request::Remove(id, fallback) => {
+            let state = snapshot(true)?;
+            if state.current != fallback || !state.removable(id) {
+                return None;
+            }
+            winvd::remove_desktop(by_id(id), by_id(fallback)).ok()?;
+        }
         Request::Move(h, pid, id) => {
             if pid == 0 || wins::pid(util::hwnd(h)) != pid {
                 return None;
             }
             let h = HWND(h as _);
             if winvd::get_desktop_by_window(h).ok()?.get_id().ok()? != winvd::get_current_desktop().ok()?.get_id().ok()? {
+                return None;
+            }
+            if winvd::is_pinned_window(h).ok()? || winvd::is_pinned_app(h).ok()? || !snapshot(false)?.desktops.iter().any(|d| d.0 == id) {
                 return None;
             }
             winvd::move_window_to_desktop(by_id(id), &h).ok()?;
@@ -377,7 +392,7 @@ pub fn start(link: Link, size_factor: f32) -> Option<Provider> {
                     listener = winvd::listen_desktop_events::<Request, _>(events.clone()).ok();
                 }
                 let step = if let Request::Step(n) = command { Some(n) } else { None };
-                let action = matches!(command, Request::Rename(..) | Request::Move(..) | Request::Switch(_) | Request::Create);
+                let action = matches!(command, Request::Remove(..) | Request::Rename(..) | Request::Move(..) | Request::Switch(_) | Request::Create);
                 if let Request::Watch(show, factor) = &command {
                     size = *factor;
                     watching = *show;
@@ -465,6 +480,7 @@ impl App {
         self.st.mission.flight = None;
         self.st.mission.pending = 0;
         self.shown.cargo = None;
+        self.st.mission.removing = None;
         self.st.mission.editing = None;
         self.st.drafts.remove(&Field::Desktop);
         self.request_desktop(Request::Watch(false, self.st.cfg.general.size.factor()));
@@ -497,6 +513,9 @@ impl App {
         let m = &mut self.st.mission;
         let ready = !data.desktops.is_empty();
         let changed = ready == m.data.desktops.is_empty();
+        if m.removing.is_some_and(|id| !data.removable(id) || data.current != m.data.current) {
+            m.removing = None;
+        }
         let conflict = m.editing.as_ref().is_some_and(|entry| !data.desktops.contains(entry));
         if conflict {
             m.editing = None;
@@ -603,6 +622,15 @@ mod tests {
         assert!(matches!(next_request(&rx, true, true, None), Request::Stop));
     }
     #[test]
+    fn protect_windows_current_and_last_desktop() {
+        let mut s = Snapshot { current: 1, desktops: vec![(1, String::new())], ..Default::default() };
+        assert!(!s.removable(1) && !s.removable(2));
+        s.desktops.push((2, String::new()));
+        assert!(!s.removable(1) && s.removable(2));
+        s.frames.push((55, rect(0., 0., 100., 100.), 2));
+        assert!(!s.removable(2));
+    }
+    #[test]
     fn ids_survive_reordering() {
         let mut s = Snapshot { desktops: vec![(1, "".into()), (2, "草稿".into())], current: 2, ..Default::default() };
         assert_eq!(s.active_index(), 1);
@@ -619,7 +647,6 @@ mod tests {
         let _listener = winvd::listen_desktop_events::<winvd::DesktopEvent, _>(tx).unwrap();
         let original = snapshot(false).unwrap();
         assert!(shell_pid().is_some());
-        let active = winvd::get_current_desktop().unwrap();
         let d = winvd::create_desktop().unwrap();
         let guid = d.get_id().unwrap();
         let id = guid.to_u128();
@@ -631,7 +658,7 @@ mod tests {
         let reset = apply(Request::Rename(id, new_name.clone(), String::new())).is_some() && d.get_name().is_ok_and(|s| s.is_empty());
         let empty = snapshot(true).is_some_and(|s| s.current == original.current && !s.frames.iter().any(|f| f.2 == id));
         assert!(empty, "Desktop in use or session changed; leave it intact");
-        winvd::remove_desktop(winvd::get_desktop(guid), active).unwrap();
+        apply(Request::Remove(id, original.current)).expect("Test desktop changed or occupied");
         let after = snapshot(false).unwrap();
         assert!(after.current == original.current && after.desktops == original.desktops);
         let mut signals = [false; 3];
