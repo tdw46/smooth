@@ -115,7 +115,9 @@ fn layout_cards(ui: &mut Ui, cards: Vec<Rect>, n: usize, portrait: bool, choice:
             Tiling::Rows => tr("Rows"),
         };
         ui.p.fill(card, 16., if on { c.accent.alpha(0.17) } else { c.card });
-        if let Some(id) = target { ui.spot(card, label, 16., Act::TileWindows(id, k)).role = Role::Radio(on); }
+        if let Some(id) = target {
+            ui.spot(card, label, 16., Act::TileWindows(id, k)).role = Role::Radio(on);
+        }
         let caption = card.cut_bottom(32.);
         let preview = if portrait { card.center(50., 72.) } else { card.inset(6., 7.) };
         for r in k.slots(preview, 3., n) {

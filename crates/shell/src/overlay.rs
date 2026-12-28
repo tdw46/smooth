@@ -1786,7 +1786,17 @@ mod tests {
         let motion = Motion::default();
         let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
         overlay.restyle(&st, motion, false, None).unwrap();
+        let mut shelf = crate::arrange::LayoutShelf { monitor: m.id, count: 5, portrait: m.h > m.w, expanded: false, choice: None };
+        for choice in [None, Some(smooth_core::config::Tiling::Desk), Some(smooth_core::config::Tiling::Rows)] {
+            shelf.expanded = choice.is_some();
+            shelf.choice = choice;
+            overlay.refresh(&st, motion, &Shown { layouts: Some(shelf), ..Default::default() }, u32::MAX).unwrap();
+            let badge = overlay.badge.as_ref().unwrap();
+            assert_eq!(badge.rect, shelf.bounds(overlay.ctx.w));
+            assert_eq!(badge.what, What::LayoutShelf(shelf));
+        }
         overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+        assert!(overlay.badge.is_none());
         let sheet = overlay.sheet.as_ref().unwrap();
         assert_eq!(sheet.rect, rect(0., 0., overlay.ctx.w, overlay.ctx.h));
         assert_eq!(views::radius(&sheet.what, sheet.rect.h), 0.);
