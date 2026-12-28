@@ -19,7 +19,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 pub struct Gfx {
     pub compositor: Compositor,
     pub factory: ID2D1Factory1,
-    device: RefCell<ID2D1Device>,
+    pub(crate) device: RefCell<ID2D1Device>,
     d3d: RefCell<ID3D11Device>,
     surfaces: CompositionGraphicsDevice,
     pub shared: Rc<Shared>,

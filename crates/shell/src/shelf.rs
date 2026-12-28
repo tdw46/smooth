@@ -43,6 +43,7 @@ pub struct Shelf {
     pub mode: Mode,
     pub expanded: bool,
     pub amount: f32,
+    pub hold: Option<f32>,
     pub page: usize,
     pub status: String,
     pub selected: Vec<(isize, u32)>,
@@ -53,6 +54,12 @@ pub struct Shelf {
 }
 
 impl Shelf {
+    pub fn released(&mut self, motion: smooth_motion::Motion) {
+        if self.hold.take().is_some_and(|n| n < 0.001) && self.expanded {
+            self.animate(false, motion, Instant::now());
+            self.hold = Some(0.);
+        }
+    }
     fn animate(&mut self, open: bool, motion: smooth_motion::Motion, now: Instant) {
         self.expanded = open;
         self.spring.get_or_insert_with(|| Animated::new(self.amount)).go(now, if open { 1. } else { 0. }, motion.overview());
@@ -69,6 +76,9 @@ impl Shelf {
         let Some(s) = &self.spring else { return false };
         if s.settled(now) {
             self.amount = s.target();
+            if !self.expanded {
+                self.hold = None;
+            }
             self.spring = None;
             false
         } else {

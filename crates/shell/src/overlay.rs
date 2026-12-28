@@ -183,6 +183,7 @@ pub struct Overlay {
     returning: Option<Instant>,
     dock: Option<DockFlight>,
     thumbs: Thumbs,
+    lift: Option<(Cargo, Option<Instant>)>,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
@@ -274,6 +275,7 @@ impl Overlay {
             returning: None,
             dock: None,
             thumbs: Thumbs::new(show),
+            lift: None,
             thumbs_at: None,
             thumbs_for: vec![],
             strip: None,
@@ -608,12 +610,25 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        self.drag_surface(st, motion, shown.cargo.as_ref(), shown.destination, dirty)?;
+        self.drag_surface(st, motion, if overview { None } else { shown.cargo.as_ref() }, shown.destination, dirty)?;
+        if end || st.mission.flight.is_some() {
+            if self.lift.take().is_some() {
+                self.thumbs.lower();
+            }
+            self.thumbs.unlabel();
+        } else if overview && shown.cargo.is_none() {
+            self.release_preview(motion);
+        }
         if start {
             self.thumbs.reset_scale();
         }
         if overview || end {
             self.overview(st, motion, start, end, panel.is_some())?;
+            if overview && st.mission.flight.is_none() {
+                if let Some(c) = shown.cargo {
+                    self.drag_preview(st, c)?;
+                }
+            }
         } else if self.cargo.is_none() && self.returning.is_none() && self.dock.is_none() {
             self.pictures(motion);
         }
@@ -790,14 +805,105 @@ impl Overlay {
                 fade(&sheet.glass.root, None, 1., motion.content_in(), Duration::ZERO)?;
             }
         }
-        let list = self.wanted_pictures();
+        let mut list = self.wanted_pictures();
+        if let Some((c, _)) = self.lift {
+            let key = self.local_preview(c);
+            if !list.contains(&key) && st.wins.iter().any(|w| w.hwnd == c.win) {
+                list.push(key);
+            }
+        }
         if let Some(s) = spring.filter(|_| start || recover) {
             self.thumbs.show_moving(&list, 9. * self.scale, &origins, s, Travel::Open);
             self.started = Some(Instant::now());
         } else {
             self.thumbs.show(&list, 9. * self.scale);
         }
+        if let Some(sheet) = &self.sheet {
+            let offset = sheet.rect;
+            for (h, r, size) in sheet.page.out.previews.clone() {
+                let key = (h, px(r.offset(offset.x, offset.y), self.scale));
+                let _ = self.label(st, key, size, (start || recover) && spring.is_some());
+            }
+        }
         Ok(())
+    }
+
+    pub fn preview(&self, h: isize, press: (f32, f32)) -> Option<Cargo> {
+        let sheet = self.sheet.as_ref()?;
+        let (_, r, _) = sheet.page.out.previews.iter().find(|p| p.0 == h)?;
+        let home = px(r.offset(sheet.rect.x, sheet.rect.y), self.scale).offset(self.m.x as f32, self.m.y as f32);
+        Some(Cargo { win: h, at: (0, 0), grip: ((press.0 * self.scale).round() + self.m.x as f32, (press.1 * self.scale).round() + self.m.y as f32), home, to: None })
+    }
+
+    fn local_preview(&self, c: Cargo) -> (isize, Rect) {
+        (c.win, c.home.offset(-(self.m.x as f32), -(self.m.y as f32)))
+    }
+
+    fn label(&mut self, st: &State, key: (isize, Rect), size: f32, animate: bool) -> Result<bool> {
+        let Some(win) = st.wins.iter().find(|w| w.hwnd == key.0) else { return Ok(false) };
+        let id = st.owner.get(&key.0).or_else(|| st.mission.data.apps.get(&key.0)).filter(|k| !k.is_empty()).unwrap_or(&win.exe);
+        let mut name = st.app_name(id);
+        if name.is_empty() {
+            name = win.title.clone();
+        }
+        let image = if st.files_app(id) { 1 } else { st.icon(id).map_or(0, |b| Rc::as_ptr(&b) as usize) };
+        let badge = smooth_compose::thumbs::Caption { name: name.clone(), app: id.clone(), image, scale: self.scale, width: (key.1.w / self.scale + 14.).clamp(74., 294.), size };
+        let ctx = self.ctx;
+        self.thumbs.decorate(&self.gfx, key, badge, animate, |p| {
+            views::mission::badge(&crate::ui::Ui::new(p, st, ctx), id, &name, size);
+        })
+    }
+
+    pub fn drag_preview(&mut self, st: &State, c: Cargo) -> Result<()> {
+        if self.lift.is_some_and(|(old, _)| old.win != c.win) {
+            self.finish_preview();
+        }
+        let key = self.local_preview(c);
+        let delta = (c.at.0 as f32 - c.grip.0, c.at.1 as f32 - c.grip.1);
+        let r = key.1.offset(delta.0, delta.1);
+        let local = self.sheet.as_ref().is_some_and(|s| s.page.out.previews.iter().any(|p| p.0 == c.win));
+        if !local {
+            if r.right() <= 0. || r.bottom() <= 0. || r.x >= self.m.w as f32 || r.y >= self.m.h as f32 {
+                self.finish_preview();
+                return Ok(());
+            }
+            if self.lift.is_none() {
+                let mut list = self.wanted_pictures();
+                list.push(key);
+                self.thumbs.show(&list, 9. * self.scale);
+                let _ = self.label(st, key, 42., false);
+            }
+        }
+        if self.thumbs.carry(key, delta, None)? {
+            self.lift = Some((c, None));
+        }
+        Ok(())
+    }
+
+    fn finish_preview(&mut self) {
+        if self.lift.take().is_some() {
+            let list = self.wanted_pictures();
+            self.thumbs.show(&list, 9. * self.scale);
+            self.thumbs.lower();
+        }
+    }
+
+    pub fn sent_preview(&mut self) {
+        if let Some((_, until)) = &mut self.lift {
+            *until = Some(Instant::now() + Duration::from_millis(550));
+        }
+    }
+
+    fn release_preview(&mut self, motion: Motion) {
+        let Some((c, None)) = self.lift else { return };
+        if let Some(s) = motion.overview() {
+            let delta = (c.at.0 as f32 - c.grip.0, c.at.1 as f32 - c.grip.1);
+            if self.thumbs.carry(self.local_preview(c), delta, Some(s)).unwrap_or(false) {
+                self.lift = Some((c, Some(Instant::now() + Duration::from_secs_f32(s.settle(0.0005)))));
+                return;
+            }
+        }
+        self.finish_preview();
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -1304,6 +1410,13 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
+        if let Some((_, Some(at))) = self.lift {
+            if now >= at {
+                self.finish_preview();
+            } else {
+                soon(Some(at));
+            }
+        }
         if let Some(badge) = &mut self.badge {
             soon(badge.tick(now));
         }
@@ -1561,6 +1674,19 @@ mod tests {
         assert_eq!(sheet.page.out.spots.iter().filter(|s| matches!(s.act, Act::NameDesktop(_))).count(), 3);
         use crate::shelf::Action as A;
         let control = |o: &Overlay, cmd: A| o.sheet.as_ref().unwrap().page.out.spots.iter().find_map(|s| matches!(s.act,Act::Shelf(a) if a==cmd).then_some(s.r));
+        let mut sample_drag = overlay.preview(h, (310., 320.)).unwrap();
+        let key = overlay.local_preview(sample_drag);
+        assert!(overlay.label(&st, key, 42., false).unwrap());
+        sample_drag.at = (m.x + 450, m.y + 256);
+        let before = overlay.wanted_pictures();
+        overlay.drag_preview(&st, sample_drag).unwrap();
+        assert_eq!(overlay.lift, Some((sample_drag, None)));
+        assert_eq!(overlay.wanted_pictures(), before);
+        overlay.release_preview(motion);
+        let deadline = overlay.lift.unwrap().1.unwrap();
+        overlay.tick(deadline);
+        assert!(overlay.lift.is_none());
+        assert_eq!(overlay.wanted_pictures(), before);
         let chip = control(&overlay, A::Toggle).unwrap();
         assert!(control(&overlay, A::New).is_none());
         let hit = |o: &Overlay, st: &State, r: Rect| {

@@ -514,9 +514,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let small = r.h < 110.;
                 let radius = if small { 3. } else { 9. };
                 p.fill_gradient(*r, radius, &[(0., tint), (1., rgb(0x10131f))], false);
-                if !small {
-                    if let Some(b) = st.owner.get(h).and_then(|k| st.icon(k)) {
-                        p.image_fit(&b, r.center(56., 56.), 1.);
+                if let Some((_, _, size)) = out.previews.iter().find(|v| v.0 == *h && v.1 == *r) {
+                    if let Some(id) = st.owner.get(h) {
+                        let width = (r.w + 14.).clamp(74., 294.);
+                        let badge = rect(r.cx() - width / 2., r.bottom() - size * 0.66 - 2., width, size + 28.);
+                        p.inner(badge, |p| views::mission::badge(&Ui::new(p, st, ctx), id, &st.app_name(id), *size));
                     }
                 }
             } else {
