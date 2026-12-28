@@ -489,7 +489,7 @@ mod tests {
             assert_eq!(p.bgra[edge * 384], p.bgra[0]);
             let at = |i: usize| p.bgra[(edge + (end - edge) * i / 4) * 384];
             assert!(at(0) > at(1) && at(1) > at(2) && at(2) > at(3) && at(3) > 0, "{:?}", [at(0), at(1), at(2), at(3)]);
-            assert!(p.bgra.chunks_exact(4).all(|pixel| pixel[3] == 255));
+            assert!(p.bgra.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
             assert_eq!(p.bgra[end * 384..], before.bgra[end * 384..]);
         }
     }
