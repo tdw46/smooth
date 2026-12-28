@@ -42,7 +42,7 @@ pub struct Model {
     pub pending: isize,
     pub editing: Option<(u128, String)>,
     pub offset: usize,
-    pub tx: Option<Sender<Request>>,
+    pub tx: Option<Provider>,
     pub error: bool,
 }
 
@@ -193,7 +193,79 @@ fn wallpaper_worker(link: Link) -> Sender<(Vec<u128>, f32)> {
     tx
 }
 
+pub struct Provider(Sender<Request>);
+
+impl Drop for Provider {
+    fn drop(&mut self) {
+        let _ = self.0.send(Request::Stop);
+    }
+}
+
+impl From<winvd::DesktopEvent> for Request {
+    fn from(e: winvd::DesktopEvent) -> Self {
+        if matches!(e, winvd::DesktopEvent::WindowChanged(_)) {
+            Self::Frames
+        } else {
+            Self::Refresh
+        }
+    }
+}
+
+fn verified_snapshot<T: PartialEq>(owner: Option<T>, read: impl FnOnce() -> Option<Snapshot>, current: impl FnOnce() -> Option<T>) -> Option<Snapshot> {
+    owner.as_ref()?;
+    read().filter(|_| current() == owner)
+}
+
+fn shell_pid() -> Option<u32> {
+    let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetShellWindow() };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let pid = wins::pid(hwnd);
+    (pid != 0 && util::process_path(pid)?.rsplit('\\').next()?.eq_ignore_ascii_case("explorer.exe")).then_some(pid)
+}
+
+fn next_request(rx: &std::sync::mpsc::Receiver<Request>, watching: bool, available: bool, owner: Option<u32>) -> Request {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
+    let period = if !available {
+        1200
+    } else if watching {
+        850
+    } else {
+        3000
+    };
+    let mut until = Instant::now() + Duration::from_millis(period);
+    let mut update = false;
+    loop {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(Request::Frames) if !watching => {}
+            Ok(Request::Refresh | Request::Frames) => {
+                update = true;
+                until = until.min(Instant::now() + Duration::from_millis(75));
+            }
+            Ok(other) => return other,
+            Err(RecvTimeoutError::Disconnected) => return Request::Stop,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if Instant::now() >= until {
+            if shell_pid() != owner {
+                return Request::Reconnect;
+            }
+            if update || watching || !available {
+                return Request::Refresh;
+            }
+            until = Instant::now() + Duration::from_secs(3);
+        }
+    }
+}
+
+#[derive(Clone)]
 pub enum Request {
+    Refresh,
+    Frames,
+    Reconnect,
+    Stop,
     Watch(bool, f32),
     Step(isize),
     Switch(u128),
@@ -245,7 +317,7 @@ fn snapshot(windows: bool) -> Option<Snapshot> {
 fn apply(command: Request) -> Option<()> {
     let by_id = |id| winvd::get_desktop(GUID::from_u128(id));
     match command {
-        Request::Watch(..) | Request::Step(_) => return Some(()),
+        Request::Refresh | Request::Frames | Request::Reconnect | Request::Stop | Request::Watch(..) | Request::Step(_) => return Some(()),
         Request::Switch(id) => winvd::switch_desktop(by_id(id)).ok()?,
         Request::Create => {
             let d = winvd::create_desktop().ok()?;
@@ -275,8 +347,9 @@ fn apply(command: Request) -> Option<()> {
     Some(())
 }
 
-pub fn start(link: Link, size_factor: f32) -> Option<Sender<Request>> {
+pub fn start(link: Link, size_factor: f32) -> Option<Provider> {
     let (tx, rx) = channel();
+    let events = tx.clone();
     std::thread::Builder::new()
         .name("desktop-overview".into())
         .spawn(move || {
@@ -288,38 +361,43 @@ pub fn start(link: Link, size_factor: f32) -> Option<Sender<Request>> {
             let mut watching = false;
             let mut size = size_factor;
             let mut command = Request::Watch(false, size);
+            let mut listener = None;
+            let mut owner = None;
             loop {
+                if matches!(command, Request::Stop) {
+                    break;
+                }
+                let pid = shell_pid();
+                let stale = pid != owner;
+                if stale || matches!(command, Request::Reconnect) {
+                    listener = None;
+                    owner = pid;
+                }
+                if owner.is_some() && listener.is_none() {
+                    listener = winvd::listen_desktop_events::<Request, _>(events.clone()).ok();
+                }
                 let step = if let Request::Step(n) = command { Some(n) } else { None };
-                let action = !matches!(command, Request::Watch(..) | Request::Step(_));
+                let action = matches!(command, Request::Rename(..) | Request::Move(..) | Request::Switch(_) | Request::Create);
                 if let Request::Watch(show, factor) = &command {
                     size = *factor;
                     watching = *show;
                 }
                 let switched = matches!(command, Request::Switch(_) | Request::Create);
-                let failed = apply(command).is_none();
+                let failed = owner.is_none() || (action && stale) || apply(command).is_none();
                 if switched && !failed {
                     let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
                 }
-                let data = snapshot(true);
-                let retry = data.is_none();
+                let data = verified_snapshot(owner, || snapshot(true), shell_pid);
+                let available = data.is_some();
                 if let Some(s) = data.as_ref().filter(|_| step.is_none() && !switched) {
                     let _ = images.send((s.desktops.iter().map(|d| d.0).collect(), size));
                 }
                 link.send(Msg::Desktops(Reply { data, action, failed, switched, step }));
-                command = if watching || retry {
-                    match rx.recv_timeout(if retry { Duration::from_secs(15) } else { Duration::from_millis(850) }) {
-                        Ok(next) => next,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Request::Watch(watching, size),
-                        Err(_) => break,
-                    }
-                } else {
-                    let Ok(next) = rx.recv() else { break };
-                    next
-                };
+                command = next_request(&rx, watching, available, owner);
             }
         })
         .ok()?;
-    Some(tx)
+    Some(Provider(tx))
 }
 
 impl App {
@@ -392,7 +470,7 @@ impl App {
         self.request_desktop(Request::Watch(false, self.st.cfg.general.size.factor()));
     }
     pub fn request_desktop(&mut self, action: Request) {
-        if self.st.mission.tx.as_ref().is_none_or(|tx| tx.send(action).is_err()) {
+        if self.st.mission.tx.as_ref().is_none_or(|tx| tx.0.send(action).is_err()) {
             self.st.mission.data = Snapshot::default();
             self.st.mission.error = true;
             self.take_keys();
@@ -419,7 +497,12 @@ impl App {
         let m = &mut self.st.mission;
         let ready = !data.desktops.is_empty();
         let changed = ready == m.data.desktops.is_empty();
-        if reply.action || !ready {
+        let conflict = m.editing.as_ref().is_some_and(|entry| !data.desktops.contains(entry));
+        if conflict {
+            m.editing = None;
+            m.error = true;
+        }
+        if reply.action || !ready || changed {
             m.error = reply.failed || !ready;
         }
         if reply.action || m.data != data {
@@ -427,6 +510,11 @@ impl App {
             if open {
                 self.dirty |= topic::VIEW;
             }
+        }
+        if conflict {
+            self.set_field(None);
+            self.st.drafts.remove(&Field::Desktop);
+            self.dirty |= topic::VIEW | topic::EDIT;
         }
         if changed {
             self.take_keys();
@@ -494,6 +582,27 @@ mod tests {
         }
     }
     #[test]
+    fn shell_loss_and_restart() {
+        let read = || Some(Snapshot { current: 1, desktops: vec![(1, "Work".into())], ..Default::default() });
+        assert!(verified_snapshot(None, || panic!(), || Some(4)).is_none());
+        assert!(verified_snapshot(Some(4), read, || None).is_none());
+        assert!(verified_snapshot(Some(4), read, || Some(5)).is_none());
+        assert!(verified_snapshot(Some(5), || None, || Some(5)).is_none());
+        assert_eq!(verified_snapshot(Some(5), read, || Some(5)).unwrap().current, 1);
+    }
+    #[test]
+    fn coalesce_preserves_explicit_commands_and_shutdown() {
+        let (tx, rx) = channel();
+        let provider = Provider(tx.clone());
+        for _ in 0..100 {
+            tx.send(Request::Refresh).unwrap();
+        }
+        tx.send(Request::Step(1)).unwrap();
+        assert!(matches!(next_request(&rx, true, true, None), Request::Step(1)));
+        drop(provider);
+        assert!(matches!(next_request(&rx, true, true, None), Request::Stop));
+    }
+    #[test]
     fn ids_survive_reordering() {
         let mut s = Snapshot { desktops: vec![(1, "".into()), (2, "草稿".into())], current: 2, ..Default::default() };
         assert_eq!(s.active_index(), 1);
@@ -506,22 +615,43 @@ mod tests {
     #[ignore = "creates, renames and removes one temporary empty Windows desktop"]
     fn native_temporary_desktop_round_trip() {
         assert!(supported());
+        let (tx, rx) = channel::<winvd::DesktopEvent>();
+        let _listener = winvd::listen_desktop_events::<winvd::DesktopEvent, _>(tx).unwrap();
         let original = snapshot(false).unwrap();
+        assert!(shell_pid().is_some());
         let active = winvd::get_current_desktop().unwrap();
         let d = winvd::create_desktop().unwrap();
         let guid = d.get_id().unwrap();
         let id = guid.to_u128();
         assert!(!original.desktops.iter().any(|x| x.0 == id));
-        let new_name = format!("Smooth QA · {}", std::process::id());
+        let new_name = format!("Smooth QA 草稿 · {}", std::process::id());
         let renamed = d.get_name().ok().and_then(|old| apply(Request::Rename(id, old, new_name.clone()))).is_some();
         let observed = std::thread::spawn(move || snapshot(false)).join().ok().flatten();
         let unchanged = observed.as_ref().is_some_and(|s| s.desktops.iter().any(|x| x.0 == id && x.1 == new_name));
+        let reset = apply(Request::Rename(id, new_name.clone(), String::new())).is_some() && d.get_name().is_ok_and(|s| s.is_empty());
         let empty = snapshot(true).is_some_and(|s| s.current == original.current && !s.frames.iter().any(|f| f.2 == id));
         assert!(empty, "Desktop in use or session changed; leave it intact");
         winvd::remove_desktop(winvd::get_desktop(guid), active).unwrap();
         let after = snapshot(false).unwrap();
         assert!(after.current == original.current && after.desktops == original.desktops);
-        assert!(renamed && unchanged);
+        let mut signals = [false; 3];
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while let Ok(event) = rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            use winvd::DesktopEvent::*;
+            match event {
+                DesktopCreated(ref desk) if *desk == d => signals[0] = true,
+                DesktopNameChanged(ref desk, ref text) if *desk == d && text == &new_name => signals[1] = true,
+                DesktopDestroyed { ref destroyed, .. } if *destroyed == d => signals[2] = true,
+                _ => continue,
+            }
+            assert!(matches!(Request::from(event), Request::Refresh));
+            if signals.iter().all(|b| *b) {
+                break;
+            }
+        }
+        eprintln!("Native notifications {signals:?}, renamed {renamed}, independent read {unchanged}, reset {reset}");
+        assert_eq!(signals, [true; 3]);
+        assert!(renamed && unchanged && reset);
     }
     #[test]
     #[ignore = "requires Windows virtual desktops"]
