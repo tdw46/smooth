@@ -113,6 +113,14 @@ fn desktop_strip(ui: &mut Ui, picker: &Picker) {
             ui.spot(label, "Desktop name", 8., Act::Field(Field::Desktop));
             ui.edit(text, Field::Desktop, "Desktop name", 13.);
         } else {
+            if model.removing == Some(id) {
+                ui.icon_button(label.cut_right(25.), g::CLOSE, "Cancel", Act::RemoveDesktop(0, false));
+                ui.button(label, None, "Remove?", Kind::Primary, Act::RemoveDesktop(id, true));
+                continue;
+            }
+            if data.removable(id) {
+                ui.icon_button(label.cut_right(25.), g::CLOSE, "Remove empty desktop", Act::RemoveDesktop(id, false));
+            }
             ui.icon_button(label.cut_right(25.), g::EDIT, "Rename desktop", Act::NameDesktop(id));
             ui.center(&title, label, 12.5, if selected { 600 } else { 400 }, if selected { c.text } else { c.dim });
             ui.spot(label, &title, 7., Act::Desktop(id)).alt = Act::NameDesktop(id);

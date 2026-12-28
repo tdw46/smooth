@@ -845,6 +845,11 @@ impl App {
                 }
             }
             Ev::Explorer => {
+                if self.st.mission.tx.is_some() {
+                    self.st.mission.data = Default::default();
+                    self.take_keys();
+                    self.request_desktop(crate::desktops::Request::Reconnect);
+                }
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial && !crate::companion() {
                     taskbar::cover_again();

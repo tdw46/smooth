@@ -37,6 +37,9 @@ impl App {
         if at.slot == Slot::Menu {
             self.close_menu();
         }
+        if !matches!(a, Act::RemoveDesktop(..)) {
+            self.st.mission.removing = None;
+        }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
@@ -144,6 +147,16 @@ impl App {
             }
             Act::Desktop(id) => self.visit_desktop(id, false),
             Act::CreateDesktop => self.visit_desktop(0, false),
+            Act::RemoveDesktop(id, confirm) => {
+                let m = &mut self.st.mission;
+                if confirm && m.removing.take() == Some(id) && m.data.removable(id) {
+                    let fallback = m.data.current;
+                    self.request_desktop(crate::desktops::Request::Remove(id, fallback));
+                } else {
+                    m.removing = (id != 0 && !confirm && m.data.removable(id)).then_some(id);
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::NameDesktop(id) => self.name_desktop(id),
             Act::ScrollDesktops(delta) => {
                 self.st.mission.offset = self.st.mission.offset.saturating_add_signed(delta).min(self.st.mission.data.desktops.len().saturating_sub(1));
