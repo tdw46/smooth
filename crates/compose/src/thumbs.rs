@@ -78,7 +78,19 @@ impl Frame {
     }
 }
 
+#[derive(PartialEq)]
+pub struct Caption {
+    pub name: String,
+    pub app: String,
+    pub image: usize,
+    pub scale: f32,
+    pub width: f32,
+    pub size: f32,
+}
+
 struct Pic {
+    label: Option<(Caption, IDCompositionVisual2)>,
+    lifted: bool,
     source: isize,
     /// The place it was given, and the part of it that it fills.
     at: Rect,
@@ -397,6 +409,123 @@ impl Thumbs {
         unsafe { tree.dev.Commit().is_ok() }
     }
 
+    pub fn decorate(&mut self, gfx: &crate::Gfx, key: (isize, Rect), badge: Caption, animate: bool, draw: impl FnOnce(&mut crate::Painter)) -> Result<bool> {
+        use windows::Win32::Graphics::{Direct2D::ID2D1DeviceContext, Dxgi::Common::*};
+        let Some(t) = self.tree.as_ref() else { return Ok(false) };
+        let Some(p) = self.shown.iter_mut().rfind(|p| (p.source, p.at) == key) else { return Ok(false) };
+        let Some(page) = &p.page else { return Ok(false) };
+        if p.label.as_ref().is_some_and(|(old, _)| *old == badge) {
+            return Ok(true);
+        }
+        let scale = badge.scale;
+        let w = (badge.width * scale).ceil() as u32;
+        let h = ((badge.size + 28.) * scale).ceil() as u32;
+        unsafe {
+            let factory = t.dev.CreateSurfaceFactory(&*gfx.device.borrow())?;
+            let surface = factory.CreateSurface(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
+            let mut at = POINT::default();
+            let dc: ID2D1DeviceContext = surface.BeginDraw(None, &mut at)?;
+            dc.SetDpi(96., 96.);
+            let base = Matrix3x2 { M11: scale, M22: scale, M31: at.x as f32, M32: at.y as f32, ..Default::default() };
+            dc.SetTransform(&base);
+            dc.Clear(None);
+            draw(&mut crate::Painter::new(&dc, gfx, base, scale, (w as f32 / scale, h as f32 / scale)));
+            surface.EndDraw()?;
+            let visual = t.dev.CreateVisual()?;
+            visual.SetContent(&surface)?;
+            visual.SetTransform2(&Matrix3x2 {
+                M11: 1. / p.k,
+                M22: 1. / p.k,
+                M31: ((p.fills.w - w as f32) * 0.5).round() / p.k,
+                M32: (p.fills.h - (badge.size * 0.66 + 2.) * scale).round() / p.k,
+                ..Default::default()
+            })?;
+            if animate {
+                let alpha = t.dev.CreateAnimation()?;
+                alpha.AddCubic(0., 0., 0., 0., 0.)?;
+                alpha.AddCubic(0.12, 0., 8., 0., 0.)?;
+                alpha.End(0.245, 1.)?;
+                let effect = t.dev.CreateEffectGroup()?;
+                effect.SetOpacity(&alpha)?;
+                visual.SetEffect(&effect)?;
+            }
+            page.AddVisual(&visual, false, None)?;
+            if let Some((_, old)) = p.label.replace((badge, visual)) {
+                page.RemoveVisual(&old)?;
+            }
+            t.dev.Commit()?;
+        }
+        Ok(true)
+    }
+
+    pub fn unlabel(&mut self) {
+        for p in &mut self.shown {
+            if let (Some(page), Some((_, label))) = (&p.page, p.label.take()) {
+                unsafe {
+                    let _ = page.RemoveVisual(&label);
+                }
+            }
+        }
+        if let Some(t) = &self.tree {
+            unsafe {
+                let _ = t.dev.Commit();
+            }
+        }
+    }
+
+    pub fn carry(&mut self, key: (isize, Rect), delta: (f32, f32), spring: Option<smooth_motion::Spring>) -> Result<bool> {
+        let Some(p) = self.shown.iter_mut().rfind(|p| (p.source, p.at) == key) else { return Ok(false) };
+        let Some((t, page)) = self.tree.as_ref().zip(p.page.as_ref()) else {
+            let saved = p.fills;
+            if spring.is_none() {
+                p.fills = saved.offset(delta.0, delta.1);
+            }
+            p.put();
+            p.fills = saved;
+            return Ok(true);
+        };
+        unsafe {
+            if !p.lifted {
+                t.host.RemoveVisual(page)?;
+                t.host.AddVisual(page, false, None)?;
+                p.lifted = true;
+            }
+            if let Some(s) = spring {
+                page.SetOffsetX(&spring_curve(t, delta.0, 0., s)?)?;
+                page.SetOffsetY(&spring_curve(t, delta.1, 0., s)?)?;
+            } else {
+                page.SetOffsetX2(delta.0)?;
+                page.SetOffsetY2(delta.1)?;
+            }
+            t.dev.Commit()?;
+        }
+        Ok(true)
+    }
+
+    pub fn lower(&mut self) {
+        for p in self.shown.iter_mut().filter(|p| p.lifted) {
+            p.lifted = false;
+            if let Some(page) = &p.page {
+                unsafe {
+                    let _ = page.SetOffsetX2(0.);
+                    let _ = page.SetOffsetY2(0.);
+                }
+            } else {
+                p.put();
+            }
+        }
+        if let Some(t) = &self.tree {
+            for p in &self.shown {
+                if let Some(page) = &p.page {
+                    let _ = t.raise(page);
+                }
+            }
+            unsafe {
+                let _ = t.dev.Commit();
+            }
+        }
+    }
+
     pub fn freeze_dock(&self) {
         if let [pic] = self.shown.as_slice() {
             unsafe {
@@ -595,7 +724,7 @@ impl Thumbs {
                         };
                         if let Ok(page) = place(t, &content, q, k, (w, h), if bands.is_empty() { radius } else { 0. }) {
                             let _ = DwmUnregisterThumbnail(plain);
-                            return Some(Pic { source: src, at, fills: q, k, id, page: Some(page), bands, extra });
+                            return Some(Pic { label: None, lifted: false, source: src, at, fills: q, k, id, page: Some(page), bands, extra });
                         }
                         for key in extra {
                             let _ = DwmUnregisterThumbnail(key);
@@ -604,7 +733,7 @@ impl Thumbs {
                     }
                 }
             }
-            let p = Pic { source: src, at, fills: q, k, id: plain, page: None, bands: Vec::new(), extra: Vec::new() };
+            let p = Pic { label: None, lifted: false, source: src, at, fills: q, k, id: plain, page: None, bands: Vec::new(), extra: Vec::new() };
             p.put();
             Some(p)
         }
@@ -656,9 +785,13 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32
         let page = t.dev.CreateVisual()?;
         page.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: at.x, M32: at.y })?;
         if radius > 0. {
-            page.SetClip(&clip)?;
+            let body = t.dev.CreateVisual()?;
+            body.SetClip(&clip)?;
+            body.AddVisual(&v, false, None)?;
+            page.AddVisual(&body, false, None)?;
+        } else {
+            page.AddVisual(&v, false, None)?;
         }
-        page.AddVisual(&v, false, None)?;
         t.host.AddVisual(&page, false, None)?;
         Ok(page)
     }
@@ -741,7 +874,7 @@ mod tests {
 
     #[test]
     fn overview_stacks_by_native_depth_even_when_reusing_previews() {
-        let pic = |source, y| Pic { source, at: rect(0., y, 120., 80.), fills: Rect::default(), k: 1., id: 0, page: None, bands: Vec::new(), extra: Vec::new() };
+        let pic = |source, y| Pic { label: None, lifted: false, source, at: rect(0., y, 120., 80.), fills: Rect::default(), k: 1., id: 0, page: None, bands: Vec::new(), extra: Vec::new() };
         let pages = [pic(10, 8.), pic(20, 8.), pic(20, 200.), pic(30, 200.), pic(10, 200.)];
         let stack = |ids: &[isize]| {
             let order = ids.iter().map(|&h| (h, Rect::default())).collect::<Vec<_>>();

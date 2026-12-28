@@ -48,6 +48,24 @@ impl Picker {
     }
 }
 
+pub fn caption(ui: &Ui, title: &str, r: Rect, size: f32, weight: u16) {
+    let black = smooth_core::color::rgb(0);
+    for (d, alpha) in [(2., 0.062), (1., 0.115)] {
+        for (x, y) in [(0., -d), (d, 0.), (0., d), (-d, 0.), (-d * 0.7, d * 0.7), (d * 0.7, d * 0.7), (-d * 0.7, -d * 0.7), (d * 0.7, -d * 0.7)] {
+            ui.center(title, r.offset(x, 1. + y), size, weight, black.alpha(alpha));
+        }
+    }
+    ui.center(title, r.offset(0., 1.), size, weight, black.alpha(0.42));
+    ui.center(title, r, size, weight, smooth_core::color::rgb(0xffffff));
+}
+
+pub fn badge(ui: &Ui, id: &str, title: &str, size: f32) {
+    let r = ui.p.area();
+    let icon = rect(r.cx() - size / 2., 2., size, size);
+    ui.picture(&IconRef::App(id.to_owned()), icon);
+    caption(ui, title, rect(4., icon.bottom() + 1., r.w - 8., 19.), 12.5, 600);
+}
+
 fn desktop_strip(ui: &mut Ui, picker: &Picker) {
     let (st, c) = (ui.st, ui.c);
     let model = &st.mission;
@@ -94,7 +112,7 @@ fn desktop_strip(ui: &mut Ui, picker: &Picker) {
         icons.truncate(((r.w - 16.) / 19.).max(0.) as usize);
         if !icons.is_empty() {
             let tray = rect(r.x, r.bottom() - 24., r.w, 22.).center(icons.len() as f32 * 19. + 8., 21.);
-            ui.p.fill(tray, 8., ink.alpha(0.60));
+
             for (idx, key) in icons.iter().enumerate() {
                 ui.picture(&IconRef::App((*key).clone()), rect(tray.x + 5. + idx as f32 * 19., tray.y + 2., 17., 17.));
             }
@@ -122,13 +140,14 @@ fn desktop_strip(ui: &mut Ui, picker: &Picker) {
                 ui.icon_button(label.cut_right(25.), g::CLOSE, "Remove empty desktop", Act::RemoveDesktop(id, false));
             }
             ui.icon_button(label.cut_right(25.), g::EDIT, "Rename desktop", Act::NameDesktop(id));
-            ui.center(&title, label, 12.5, if selected { 600 } else { 400 }, if selected { c.text } else { c.dim });
+            let title_area = rect(r.x, r.bottom() + 5., r.w, 28.).inset((r.right() - label.right()).min(r.w * 0.28), 0.);
+            caption(ui, &title, title_area, 12.5, if selected { 600 } else { 500 });
             ui.spot(label, &title, 7., Act::Desktop(id)).alt = Act::NameDesktop(id);
         }
     }
     let x = row.right() - 43.;
     let add = rect(x, row.y + h / 2. - 18., 36., 36.);
-    ui.p.fill(add, 18., c.card);
+
     ui.icon_button(add, g::ADD, "New desktop", Act::CreateDesktop);
     if first + visible < count {
         ui.icon_button(rect(row.right() + 2., row.y + h / 2. - 16., 32., 32.), g::RIGHT, "More desktops", Act::ScrollDesktops(1));
@@ -173,22 +192,12 @@ pub fn draw(ui: &mut Ui) {
     }
     let slots = spread(&frames, area);
     for ((w, slot), f) in local.iter().zip(slots).zip(&frames) {
-        let head = 29f32.min(slot.h * 0.26);
+        let head = 41f32.min(slot.h * 0.30);
         let k = ((slot.h - head) / f.h).min(slot.w / f.w);
         let r = slot.center(f.w * k, f.h * k).offset(0., -head * 0.5);
-        let ink = smooth_core::color::rgb(0x080913);
-        let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
-        let app = IconRef::App(id);
         if r.w > 4. && r.h > 4. {
             ui.out.thumbs.push((w.hwnd, r));
-        }
-        if head >= 17. && r.w > 48. {
-            let width = (42. + w.title.chars().count() as f32 * 6.75).clamp(60., 310.).min(r.w);
-            let mut title = rect(r.cx() - width / 2., r.bottom() + 5., width, head - 3.);
-            ui.p.fill(title, title.h / 2., ink.alpha(0.68));
-            title = title.inset(6., 0.);
-            ui.picture(&app, title.cut_left(22.).center(16., 16.));
-            ui.text(&w.title, title, 12., 500, smooth_core::color::rgb(0xffffff));
+            ui.out.previews.push((w.hwnd, r, (head * 1.04).min(r.w).clamp(16., 42.)));
         }
         if matches!(st.shelf.mode, crate::shelf::Mode::Capture(_)) {
             use crate::shelf::Action;

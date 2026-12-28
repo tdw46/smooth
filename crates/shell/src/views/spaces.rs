@@ -250,11 +250,13 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     let label = tr("Spaces");
     let head = area.cut_top(35.);
     let chip = head.center((ui.p.measure(label, 13., 600) + 54.).min(head.w), 32.);
-    glass(ui, chip, 16., true);
+
     let mut line = chip.inset(15., 0.);
-    ui.p.icon(if shelf.expanded { g::UP } else { g::DOWN }, line.cut_right(16.), 11., c.text);
-    ui.text(label, line, 13., 600, c.text);
-    ui.spot(chip, label, 16., Act::Shelf(A::Toggle)).role = Role::Toggle(shelf.expanded);
+    ui.p.icon(if shelf.expanded { g::UP } else { g::DOWN }, line.cut_right(16.), 11., smooth_core::color::rgb(0xffffff));
+    super::mission::caption(ui, label, line, 13., 600);
+    let toggle = ui.spot(chip, label, 16., Act::Shelf(A::Toggle));
+    toggle.glow = None;
+    toggle.role = Role::Toggle(shelf.expanded);
     area.cut_top(8.);
     if shelf.amount <= 0.001 {
         return;
@@ -277,7 +279,7 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     let w = width.min(ideal);
     let full = rect(area.cx() - w / 2., area.y, w, h);
     let shown = (h * shelf.amount).max(0.);
-    area.cut_top(shown + 12. * shelf.amount);
+    area.cut_top((h + 12.) * shelf.hold.unwrap_or(shelf.amount));
     let start = ui.out.spots.len();
     ui.p.clip(rect(full.x - 10., full.y - 9., w + 20., shown + 9. + if shelf.amount >= 1. { 10. } else { 0. }));
     glass(ui, full, 23., false);
