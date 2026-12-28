@@ -21,8 +21,9 @@ Drag windows directly. Settings → Bar → Window management contains the switc
 - [x] **A · Direct snapping.** [Title drags](../crates/shell/src/arrange.rs) and preview drops share the [glide controller](../crates/shell/src/glide.rs) and [seven zones](../crates/core/src/layout.rs).
 - [x] **B · Solve groups.** The [layout solver](../crates/core/src/arrange.rs) partitions each Smooth display for up to nine restored, resizable windows. Prefer Main + stack for three on landscape screens. Try other layouts when minimum sizes prevent a fit.
 - [x] **C · Automatic tiling.** Off by default. Use window notifications and the existing periodic display check. Skip busy displays and defer during moves. Avoid layout feedback from the compositor's own position changes.
-- [ ] **D · Additional states.** Exercise custom title bars, mixed DPI and monitor disconnection. Explore explicit restore-to-tile for maximized apps during automatic placement. Preserve manual movement and Windows fallback.
-- [ ] **E · Extend motion.** Explore workspace recall, icon-origin launch, minimize, restore and closing visuals where the app supports them.
+- [x] **D · Additional states.** With automatic tiling enabled, use Tile now to explicitly include eligible maximized apps on that display. Ordinary tiling skips them. Check caption hits and avoid restoring to a removed display. The native fixture covers custom captions, with simulated monitor changes and scale checks. Physical disconnect testing remains below.
+- [x] **E · Workspace recall.** Use the existing spring and reduced motion preference to restore Saved Spaces. Verify final placements against native bounds.
+- [ ] **App transitions.** Explore icon-origin launch, minimize, restore and closing visuals where the app supports them. See Reversible app motion below.
 
 **Verification.** Run `cargo +1.98.1 test --locked --profile fast -p smooth-shell native_open_close_and_drag -- --ignored --nocapture` for two cross-process fixtures. Run the same command with `real_window_glides_to_a_zone` for compositor and placement checks, including maximized and minimized preview destinations. Render `--render settings-bar` with optional `tiling` for the switches. Test title bar input separately on a temporary foreground window. Never move personal windows during verification.
 
@@ -60,16 +61,30 @@ Smooth’s compositor moves its own visuals. A live [DWM thumbnail](https://lear
 
 ### Release checks for window management
 
-- [ ] **Geometry.** Test 0, 1, 2, 3, 4 and 9 windows, unequal minimum sizes, odd pixel widths, negative monitor origins, portrait and ultrawide screens, 100–200% scaling, top and bottom bars, auto-hide and reserved work areas. Subtract the bar only if the work area does not already reserve it.
-- [ ] **Motion.** Test reversal at multiple timestamps, missed frames, speed changes, zero animation, exact final placement and no extra work after settling. Target ≤1 physical pixel of final visible-edge error for cooperative windows. Record actual results and explicit exceptions.
+- [x] **Geometry.** Test 0, 1, 2, 3, 4 and 9 windows, unequal minimum sizes, odd pixel widths, negative monitor origins, portrait and ultrawide screens, 100–200% scaling, top and bottom bars, auto-hide and reserved work areas. Subtract the bar only if the work area does not already reserve it.
+- [x] **Motion.** Test reversal at multiple timestamps, missed frames, speed changes, zero animation, exact final placement and no extra work after settling. Target ≤1 physical pixel of final visible-edge error for cooperative windows. Record actual results and explicit exceptions.
 - [ ] **Real Windows.** Use task-owned test windows first. Test sequentially with a simple editor, browser, rustyfiles and a heavy redraw app. Check native Snap, Win+arrows, Alt+Tab, independent windows from one app, focus, typing, manual interruption, an app closing during a swap and a monitor disconnect. Never tile the user’s whole live session during QA.
 - [ ] **Performance.** Compare idle CPU before and after. Record frame intervals, outstanding requests and settle time for one and four windows at the available refresh rates. Aim for one placement at most per display frame per window, no accumulating requests and zero idle animation ticks. Mark untested hardware explicitly.
 - [ ] **Delivery.** Run `cargo +1.98.1 fmt --all -- --check`, `cargo +1.98.1 clippy --workspace --all-targets` and `cargo +1.98.1 test --workspace`. Start with `smooth-motion` and `smooth-core` tests. Use an isolated `SMOOTH_HOME` and `--try` for non-invasive panel tests. It takes no hotkeys, so verify actual bindings in a separate controlled normal run. Render light, dark and Polish views, then compare the installed executable to the tested artifact.
 - [ ] **Recovery.** Test disabling mid-animation and forced termination of a disposable instance. Verify the existing taskbar recovery path independently. Keep the prior fork executable and config for rollback. `smooth --restore` recovers the native taskbar. Turning off tiling leaves current positions intact. Preserve the sign-in shell.
 
+The native two-window fixture checks exact final rectangles after drags, consecutive snaps, tiling and restoring two instances from the same process in reverse enumeration order. Geometry tests cover 0–9 windows, different minimums, top and bottom bars, zero or already-reserved bands, portrait and ultrawide layouts, and scales from 100% through 200%. Motion tests change speed at five timestamps, skip frames, check zero duration, bound outstanding requests and verify exact settling.
+
 ## 2. Workspaces and app transitions
 
-- [ ] [Mission Control and native desktop synchronization](NATIVE-DESKTOP-OVERVIEW.md) — first port available, verify multi-monitor behavior and recovery.
+- [x] [Mission Control and native desktop synchronization](NATIVE-DESKTOP-OVERVIEW.md) — native change events, rename conflict checks and reconnect logic. See its separate release checks.
+- [x] [Saved Spaces](#saved-spaces) — nine named slots with explicit destinations, local storage and spring recall.
+- [ ] **Next milestone** — Resume previous session, opt-in only.
+
+### Saved Spaces
+
+Right-click the bar and choose **Saved Spaces**, or open **Settings → Saved Spaces**. Pick an empty number, name the layout, select up to nine restored, resizable windows and choose the primary window. Optional destinations accept existing local folders or HTTP(S) links. Add each one before saving. Switching numbers clears the unsaved draft. A dot marks each occupied slot. Open a saved number to recall it, or choose Delete twice to free the number. Windows Jump List shortcuts stay unchanged.
+
+The diagram shows relative placement on each display. A recall targets the current Windows desktop. Smooth remembers process identity in memory, reuses the same live windows and uses a unique matching executable after a restart. A missing app requires a unique installed shortcut. Launches are sequential with a six-second window discovery limit per app. Two browser windows are safe to reuse while their identities survive. If a match becomes ambiguous, Smooth reports it and leaves the windows alone. Unavailable monitors and incompatible window sizes also count as skipped. Explicit links and folders use the configured Windows handler and have no guaranteed window position.
+
+Slots live in local settings. The saved fields include executable paths, display names, geometry and any destinations you enter in plain text. Do not enter secrets. Smooth never scrapes page addresses, document titles or launch arguments. Quiet mode pauses Smooth notifications until Resume, the next non-quiet recall or app exit. Cancel stops pending recall work and leaves already opened apps running. Automatic tiling stays paused during recall. Closing an app later can trigger normal tiling.
+
+### Review order
 
 Each milestone starts on its own branch from current upstream. Keep independent changes separate. Target a dependency branch for stacked reviews and document the base. Merge tested changes into the evaluation main branch.
 
