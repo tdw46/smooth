@@ -579,8 +579,7 @@ fn spaces(l: &mut List) {
     if let Some(s) = saved(slot) {
         let mut sub = plural(s.items.len() as u64, "window", "windows");
         if s.quiet {
-            sub.push_str("   ·   ");
-            sub.push_str(tr("Quiet"));
+            sub = format!("{sub}   ·   {}", tr("Quiet"));
         }
         if let Some(mut q) = l.row(&s.name, &sub, 220.) {
             let (name, cmd) = if m.busy() {
