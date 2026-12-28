@@ -93,8 +93,39 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     }
 }
 
-fn layouts(ui: &mut Ui, mut a: Rect, target: isize) {
+pub fn layout_shelf(ui: &mut Ui, shelf: crate::arrange::LayoutShelf) {
+    let area = ui.p.area();
+    let label = tr("Window layouts");
+    let mut line = area.center((ui.p.measure(label, 13., 600) + 18.).min(area.w), area.h).cut_top(36.);
+    ui.p.icon(if shelf.expanded { g::UP } else { g::DOWN }, line.cut_right(16.), 11., ui.c.text);
+    ui.center(label, line, 13., 600, ui.c.text);
+    if shelf.expanded {
+        layout_cards(ui, crate::arrange::LayoutShelf::cards(area), shelf.count, shelf.portrait, shelf.choice, None);
+    }
+}
+
+fn layout_cards(ui: &mut Ui, cards: Vec<Rect>, n: usize, portrait: bool, choice: Option<smooth_core::config::Tiling>, target: Option<isize>) {
     use smooth_core::config::Tiling;
+    let c = ui.c;
+    for (&k, mut card) in Tiling::ALL.iter().zip(cards) {
+        let on = choice == Some(k);
+        let label = match k {
+            Tiling::Desk => tr("Desk"),
+            Tiling::Rails => tr("Centre and rails"),
+            Tiling::Rows => tr("Rows"),
+        };
+        ui.p.fill(card, 16., if on { c.accent.alpha(0.17) } else { c.card });
+        if let Some(id) = target { ui.spot(card, label, 16., Act::TileWindows(id, k)).role = Role::Radio(on); }
+        let caption = card.cut_bottom(32.);
+        let preview = if portrait { card.center(50., 72.) } else { card.inset(6., 7.) };
+        for r in k.slots(preview, 3., n) {
+            ui.p.fill(r, 3., if on { c.accent } else { c.text.alpha(0.32) });
+        }
+        ui.center(label, caption.offset(0., -3.), 12., if on { 600 } else { 500 }, if on { c.text } else { c.dim });
+    }
+}
+
+fn layouts(ui: &mut Ui, mut a: Rect, target: isize) {
     let (st, c) = (ui.st, ui.c);
     let id = if target == 0 { ui.ctx.monitor } else { target };
     let portrait = st.displays.iter().find(|m| m.id == id).is_some_and(|m| m.h > m.w);
@@ -111,22 +142,7 @@ fn layouts(ui: &mut Ui, mut a: Rect, target: isize) {
     }
     let n = st.wins.iter().filter(|w| w.monitor == id && !w.minimized).count();
     let n = if (2..=6).contains(&n) { n } else { 5 };
-    for (&k, mut card) in Tiling::ALL.iter().zip(a.cut_top(110.).columns(3, 7.)) {
-        let on = st.cfg.bar.tiling == k;
-        let label = match k {
-            Tiling::Desk => tr("Desk"),
-            Tiling::Rails => tr("Centre and rails"),
-            Tiling::Rows => tr("Rows"),
-        };
-        ui.p.fill(card, 16., if on { c.accent.alpha(0.17) } else { c.card });
-        ui.spot(card, label, 16., Act::TileWindows(id, k)).role = Role::Radio(on);
-        let caption = card.cut_bottom(32.);
-        let preview = if portrait { card.center(50., 72.) } else { card.inset(6., 7.) };
-        for r in k.slots(preview, 3., n) {
-            ui.p.fill(r, 3., if on { c.accent } else { c.text.alpha(0.32) });
-        }
-        ui.center(label, caption.offset(0., -3.), 12., if on { 600 } else { 500 }, if on { c.text } else { c.dim });
-    }
+    layout_cards(ui, a.cut_top(110.).columns(3, 7.), n, portrait, Some(st.cfg.bar.tiling), Some(id));
     a.cut_top(12.);
     ui.center(tr("Alt-drag to any edge to choose a layout"), a.cut_top(22.), 12.5, 500, c.text);
     ui.center(tr("Drag a shared edge to resize adjoining windows"), a.cut_top(20.), 12., 400, c.dim);

@@ -43,6 +43,7 @@ pub enum What {
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Snap(smooth_core::layout::Zone),
+    LayoutShelf(crate::arrange::LayoutShelf),
     Menu(Menu),
     Tip(String, bool),
     Settings(Page),

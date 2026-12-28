@@ -93,7 +93,58 @@ fn layout_zone(work: Rect, (x, y): (f32, f32), gap: f32, last: Option<Tiling>) -
     best
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayoutShelf {
+    pub monitor: isize,
+    pub count: usize,
+    pub portrait: bool,
+    pub expanded: bool,
+    pub choice: Option<Tiling>,
+}
+
+impl LayoutShelf {
+    pub fn bounds(self, width: f32) -> Rect {
+        let w = (if self.expanded { 452_f32 } else { 196_f32 }).min(width);
+        rect(((width - w) / 2.).round(), 0., w, if self.expanded { 160. } else { 36. })
+    }
+
+    pub fn cards(area: Rect) -> Vec<Rect> {
+        rect(area.x + 10., area.y + 38., area.w - 20., 112.).columns(3, 7.)
+    }
+
+    fn track(&mut self, width: f32, x: f32, y: f32) {
+        let was_open = self.expanded;
+        let hit = self.bounds(width);
+        self.expanded = if was_open { hit.inset(-12., -12.) } else { hit }.contains(x, y);
+        self.choice = if self.expanded && was_open {
+            Self::cards(hit).iter().zip(Tiling::ALL).find(|(r, _)| r.contains(x, y)).map(|(_, &k)| k)
+        } else {
+            None
+        };
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn layout_hover_reaches_all_cards_and_resets_outside() {
+    for width in [360., 864., 2752.] {
+        let mut shelf = LayoutShelf { monitor: 1, count: 5, portrait: width < 900., expanded: false, choice: None };
+        shelf.track(width, width / 2., 80.);
+        assert!(!shelf.expanded);
+        shelf.track(width, width / 2., 0.);
+        assert!(shelf.expanded);
+        assert_eq!(shelf.choice, None);
+        for (card, &k) in LayoutShelf::cards(shelf.bounds(width)).iter().zip(Tiling::ALL) {
+            shelf.track(width, card.cx(), card.cy());
+            assert_eq!(shelf.choice, Some(k));
+        }
+        shelf.track(width, width / 2., 190.);
+        assert!(!shelf.expanded && shelf.choice.is_none());
+    }
+}
+
 pub struct Adaptive {
+    shelf: Option<LayoutShelf>,
     zone: Option<Tiling>,
     monitor: isize,
     tiles: Vec<Tile>,
@@ -114,7 +165,7 @@ impl Adaptive {
                 restored.push(old);
             }
         }
-        Self { zone: None, monitor: m.id, tiles, plan: None, restored, priority: Vec::new(), start: Instant::now() }
+        Self { shelf: None, zone: None, monitor: m.id, tiles, plan: None, restored, priority: Vec::new(), start: Instant::now() }
     }
 
     fn menu(list: &[wins::Win], m: &util::Monitor, before: isize, active: isize, history: &[(isize, u32)]) -> Self {
@@ -405,19 +456,27 @@ impl App {
         if a.plan.is_none() && !a.ready(m.scale) {
             return true;
         }
+        let scale = m.scale * self.st.cfg.general.size.factor();
+        let previous = a.shelf.and_then(|s| s.choice);
+        let shelf = a.shelf.get_or_insert(LayoutShelf { monitor: m.id, count: a.tiles.len(), portrait: m.h > m.w, expanded: false, choice: None });
+        shelf.track(m.w as f32 / scale, (at.0 - m.x) as f32 / scale, (at.1 - m.y) as f32 / scale);
+        if shelf.expanded && shelf.choice.is_none() && a.plan.is_some() {
+            shelf.choice = previous;
+            return true;
+        }
         let kind = a.zone.unwrap_or(self.st.cfg.bar.tiling);
-        let zone = layout_zone(work, point, gap, a.zone).filter(|_| a.tiles.len() >= 3);
-        let switch = zone.is_some_and(|k| k != kind);
+        let zone = shelf.choice.or_else(|| layout_zone(work, point, gap, a.zone).filter(|_| a.tiles.len() >= 3));
+        let switch = zone.is_some_and(|k| k != kind) || shelf.choice != previous;
         if let Some(k) = zone {
             a.zone = Some(k);
         }
         if a.plan.is_none() || switch {
-            let fresh = Plan::new(&a.tiles, work, gap, a.zone.unwrap_or(kind), Some(point));
+            let fresh = Plan::new(&a.tiles, work, gap, a.zone.unwrap_or(kind), shelf.choice.is_none().then_some(point));
             if a.plan.is_none() || fresh.as_ref().zip(a.plan.as_ref()).is_some_and(|(new, old)| new.order.len() >= old.order.len()) {
                 a.plan = fresh;
             }
         } else if let Some(p) = &mut a.plan {
-            if !p.follow(point) {
+            if shelf.choice.is_some() || !p.follow(point) {
                 return true;
             }
         }
@@ -442,7 +501,15 @@ impl App {
         true
     }
 
+    fn layout_shelf(&mut self, shelf: Option<LayoutShelf>) {
+        if self.shown.layouts != shelf {
+            self.shown.layouts = shelf;
+            self.dirty |= topic::VIEW;
+        }
+    }
+
     pub fn stop_drag(&mut self) {
+        self.layout_shelf(None);
         self.cancel_layout();
         self.pulling = None;
         self.cancel(Tick::TitleDrag);
@@ -460,8 +527,12 @@ impl App {
             return self.pull_caption();
         }
         let Some(mut d) = self.drag_window.take() else { return };
+        if d.adaptive.is_some() && (d.released.is_some() || !pressed() || down(VK_SHIFT) || down(VK_ESCAPE) || wins::foreground() != d.tile.window.h || self.game) {
+            self.layout_shelf(None);
+        }
         let now = Instant::now();
         let Some((w, current)) = d.tile.window.current() else {
+            self.layout_shelf(None);
             self.rollback_layout(&mut d);
             return self.outline(None);
         };
@@ -510,6 +581,7 @@ impl App {
         };
         if let Some((monitor, work)) = active {
             if self.adapt_drag(&mut d, &monitor, work, at) {
+                self.layout_shelf(d.adaptive.as_ref().and_then(|a| a.shelf).filter(|_| held));
                 self.outline(None);
                 if held || d.adaptive.as_ref().is_some_and(|a| a.plan.is_none()) {
                     self.drag_window = Some(d);
@@ -528,6 +600,7 @@ impl App {
                 return;
             }
         }
+        self.layout_shelf(None);
         self.rollback_layout(&mut d);
         if held {
             if d.owned && !native {

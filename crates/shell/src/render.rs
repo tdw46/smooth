@@ -132,6 +132,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "layout-shelf" => What::LayoutShelf(crate::arrange::LayoutShelf { monitor: 0, count: 5, portrait: false, expanded: true, choice: Some(smooth_core::config::Tiling::Desk) }),
         "snap-left" => What::Snap(smooth_core::layout::Zone::Left),
         "snap-corner" => What::Snap(smooth_core::layout::Zone::TopRight),
         "snap-fill" => What::Snap(smooth_core::layout::Zone::Fill),

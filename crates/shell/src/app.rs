@@ -1661,7 +1661,7 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id || p.what == What::Overview).map(|p| in_the_middle(&p.what));
             let cargo =
-                self.shown.destination.is_some_and(|l| l.monitor == id) || self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
+                self.shown.layouts.is_some_and(|l| l.monitor == id) || self.shown.destination.is_some_and(|l| l.monitor == id) || self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
