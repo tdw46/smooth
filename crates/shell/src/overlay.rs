@@ -146,6 +146,8 @@ struct DockFlight {
     window: DockWindow,
     restoring: bool,
     sent: bool,
+    ready: Option<(Rect, Instant)>,
+    fading: bool,
     handoff: Instant,
     end: Instant,
 }
@@ -636,21 +638,20 @@ impl Overlay {
             return false;
         }
         let now = Instant::now();
-        let end = now + Duration::from_secs_f32(spring.settle(0.0005));
-        let handoff = now + Duration::from_secs_f32(if spring.zeta < 1. { 4.1 } else { 6. } / spring.omega);
+        let handoff = now + Duration::from_secs_f32(spring.settle(if restore { 0.002 } else { 0.04 }));
+        let end = handoff + Duration::from_millis(if restore { 380 } else { 90 });
         if !restore && !window.suppress() {
             self.thumbs.clear();
             return false;
         }
-        self.dock = Some(DockFlight { window, restoring: restore, sent: !restore, handoff, end });
+        self.dock = Some(DockFlight { window, restoring: restore, sent: !restore, ready: None, fading: false, handoff, end });
         true
     }
 
     fn picker_frost(&mut self, st: &State, motion: Motion, visible: bool) -> Result<()> {
         let model = &st.mission;
         let key = (model.data.current, self.m.id);
-        let fog = visible.then(|| model.frost.get(&key).zip(model.walls.get(&key))
-            .or_else(|| model.frost.get(&(0, self.m.id)).zip(model.walls.get(&(0, self.m.id))))).flatten();
+        let fog = visible.then(|| model.frost.get(&key).zip(model.walls.get(&key)).or_else(|| model.frost.get(&(0, self.m.id)).zip(model.walls.get(&(0, self.m.id))))).flatten();
         if let Some((bitmap, _)) = fog {
             if self.frost.as_ref().is_some_and(|(b, layer)| Rc::ptr_eq(b, bitmap) && !layer.stale()) {
                 return Ok(());
@@ -1318,18 +1319,34 @@ impl Overlay {
             }
         }
         if let Some(flight) = &mut self.dock {
-            if !flight.sent {
-                if now >= flight.handoff {
+            if now < flight.handoff {
+                soon(Some(flight.handoff));
+            } else if !flight.fading && (!flight.sent || now < flight.end) {
+                if !flight.sent {
                     flight.sent = true;
-                    if !flight.window.restore() {
+                    if flight.window.restore() {
+                        flight.end = now + Duration::from_millis(380);
+                    } else {
+                        flight.end = now;
+                    }
+                }
+                if flight.restoring {
+                    let frame = flight.window.restored_frame();
+                    if flight.ready.map(|(r, _)| r) != frame {
+                        flight.ready = frame.map(|r| (r, now));
+                    }
+                }
+                if !flight.restoring || flight.ready.is_some_and(|(_, at)| now.duration_since(at) >= Duration::from_millis(32)) {
+                    let fade = Duration::from_millis(68);
+                    flight.fading = true;
+                    if self.thumbs.fade_dock(fade.as_secs_f32()).is_ok() {
+                        flight.end = now + fade;
+                    } else {
                         flight.end = now;
                     }
                 } else {
-                    soon(Some(flight.handoff));
+                    soon(Some(now + Duration::from_millis(10)));
                 }
-            }
-            if flight.sent && flight.window.pending(flight.restoring) {
-                soon(Some(now + Duration::from_millis(12)));
             }
             if now >= flight.end {
                 self.dock = None;
@@ -1675,14 +1692,17 @@ mod tests {
         win::raise(overlay.show);
         let pump = |overlay: &mut Overlay| unsafe {
             let mut msg = MSG::default();
+            let mut faded = false;
             let deadline = Instant::now() + Duration::from_secs(2);
             loop {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     DispatchMessageW(&msg);
                 }
                 overlay.tick(Instant::now());
-                if overlay.dock.is_none() {
-                    break;
+                if let Some(flight) = &overlay.dock {
+                    faded |= flight.fading && (!flight.restoring || flight.ready.is_some());
+                } else {
+                    break faded;
                 }
                 assert!(Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(5));
@@ -1694,11 +1714,26 @@ mod tests {
         assert!(!overlay.dock_window(0, icon, motion, true));
         assert!(overlay.dock_window(h, icon, motion, false));
         wins::minimize(h);
-        pump(&mut overlay);
+        assert!(pump(&mut overlay));
         assert!(unsafe { IsIconic(sample) }.as_bool());
         assert!(overlay.dock_window(h, icon, motion, true));
-        pump(&mut overlay);
+        assert_eq!(overlay.dock.as_ref().unwrap().window.frame, before);
+        assert!(pump(&mut overlay));
         assert_eq!(DockWindow::capture(h, false).unwrap().frame, before);
+        unsafe {
+            let _ = ShowWindow(sample, SW_MAXIMIZE);
+        }
+        pump(&mut overlay);
+        let zoomed = DockWindow::capture(h, false).unwrap().frame;
+        assert!(unsafe { IsZoomed(sample) }.as_bool());
+        assert!(overlay.dock_window(h, icon, motion, false));
+        wins::minimize(h);
+        assert!(pump(&mut overlay));
+        assert!(overlay.dock_window(h, icon, motion, true));
+        assert_eq!(overlay.dock.as_ref().unwrap().window.frame, zoomed);
+        assert!(pump(&mut overlay));
+        assert!(unsafe { IsZoomed(sample) }.as_bool());
+        assert_eq!(DockWindow::capture(h, false).unwrap().frame, zoomed);
         assert!(overlay.dock_window(h, icon, motion, false));
         win::destroy(h);
         overlay.tick(Instant::now() + Duration::from_secs(1));
