@@ -193,6 +193,10 @@ pub struct Look {
     pub tint: f32,
     pub island_liquid: bool,
     pub island_blur: f32,
+    pub glass_refraction: f32,
+    pub glass_aberration: f32,
+    pub glass_rim: f32,
+    pub glass_saturation: f32,
     pub island_shadow: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -355,6 +359,10 @@ impl Default for Look {
             tint: 0.62,
             island_liquid: true,
             island_blur: 0.50,
+            glass_refraction: 1.0,
+            glass_aberration: 1.0,
+            glass_rim: 0.6,
+            glass_saturation: 0.6,
             island_shadow: 0.32,
             accent: String::new(),
             font: String::new(),
@@ -491,7 +499,14 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        for (value, default) in [(&mut self.look.island_blur, 0.50), (&mut self.look.island_shadow, 0.32)] {
+        for (value, default) in [
+            (&mut self.look.island_blur, 0.50),
+            (&mut self.look.island_shadow, 0.32),
+            (&mut self.look.glass_refraction, 1.0),
+            (&mut self.look.glass_aberration, 1.0),
+            (&mut self.look.glass_rim, 0.6),
+            (&mut self.look.glass_saturation, 0.6),
+        ] {
             *value = if value.is_finite() { value.clamp(0., 1.) } else { default };
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
@@ -595,8 +610,10 @@ mod tests {
     fn island_appearance_defaults_and_limits() {
         let legacy = Config::parse("[look]\nglass = \"wallpaper\"");
         assert!(legacy.look.island_liquid);
+        assert_eq!([legacy.look.glass_refraction, legacy.look.glass_aberration, legacy.look.glass_rim, legacy.look.glass_saturation], [1., 1., 0.6, 0.6]);
         assert_eq!((legacy.look.island_blur, legacy.look.island_shadow), (0.5, 0.32));
-        let c = Config::parse("[look]\nisland_liquid = false\nisland_blur = -2.0\nisland_shadow = 3.0");
+        let c = Config::parse("[look]\nisland_liquid = false\nisland_blur = -2.0\nisland_shadow = 3.0\nglass_refraction = -1.0\nglass_aberration = 8.0\nglass_rim = nan\nglass_saturation = inf");
+        assert_eq!([c.look.glass_refraction, c.look.glass_aberration, c.look.glass_rim, c.look.glass_saturation], [0., 1., 0.6, 0.6]);
         assert!(!c.look.island_liquid);
         assert_eq!((c.look.island_blur, c.look.island_shadow), (0., 1.));
         assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).look, c.look);

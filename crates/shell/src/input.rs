@@ -657,6 +657,10 @@ impl App {
                 }
             }
             Slide::IslandBlur => self.set(|c| c.look.island_blur = v),
+            Slide::GlassRefraction => self.set(|c| c.look.glass_refraction = v),
+            Slide::GlassAberration => self.set(|c| c.look.glass_aberration = v),
+            Slide::GlassRim => self.set(|c| c.look.glass_rim = v),
+            Slide::GlassSaturation => self.set(|c| c.look.glass_saturation = v),
             Slide::IslandShadow => self.set(|c| c.look.island_shadow = v),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),

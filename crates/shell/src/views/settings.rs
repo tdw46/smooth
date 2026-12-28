@@ -224,27 +224,39 @@ fn rows(l: &mut List, p: Page) {
         Page::Look => {
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
-            l.pick(
-                tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
-            );
+            let liquid = cfg.look.island_liquid && cfg.look.glass != Glass::Solid;
+            let backgrounds = [("Liquid", Glass::Live, true), (tr("Live"), Glass::Live, false), (tr("Wallpaper"), Glass::Wallpaper, false), (tr("Solid"), Glass::Solid, false)];
+            let choices = backgrounds.map(|(label, mode, lens)| {
+                let active = if liquid { lens } else { !lens && cfg.look.glass == mode };
+                let select = Rc::new(move |c: &mut Config| {
+                    c.look.island_liquid = lens;
+                    c.look.glass = mode;
+                }) as Change;
+                (label, active, select)
+            });
+            l.pick(tr("Background"), "Liquid Glass on islands, app lists and panels", &choices);
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
-            l.toggle("Liquid Glass islands", "Live frost and rim highlights on the bar. Solid mode keeps islands opaque.", cfg.look.island_liquid, |c| {
-                c.look.island_liquid ^= true
-            });
-            if cfg.look.island_liquid && cfg.look.glass != Glass::Solid {
-                if let Some(q) = l.row("Island blur", "How softly the background blends", 230.0) {
-                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                    l.ui.slider(r, cfg.look.island_blur, None, "Island blur", Slide::IslandBlur);
+            if liquid {
+                for (label, help, value, action) in [
+                    ("Frost", "Soften the backdrop", cfg.look.island_blur, Slide::IslandBlur),
+                    ("Edge refraction", "Bend the backdrop near the edge", cfg.look.glass_refraction, Slide::GlassRefraction),
+                    ("Chromatic aberration", "Separate colours along refracted edges", cfg.look.glass_aberration, Slide::GlassAberration),
+                    ("Rim light", "Highlight the top and bottom edges", cfg.look.glass_rim, Slide::GlassRim),
+                    ("Saturation", "Bring out the colours behind the glass", cfg.look.glass_saturation, Slide::GlassSaturation),
+                ] {
+                    if let Some(q) = l.row(label, help, 230.0) {
+                        let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                        l.ui.slider(r, value, None, label, action);
+                    }
                 }
             }
-            if let Some(q) = l.row("Island shadow", "Slide left to remove the shadow", 230.0) {
+            let shadow = if liquid { "Glass shadow" } else { "Island shadow" };
+            if let Some(q) = l.row(shadow, "Slide left to remove the shadow", 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, cfg.look.island_shadow, None, "Island shadow", Slide::IslandShadow);
+                l.ui.slider(r, cfg.look.island_shadow, None, shadow, Slide::IslandShadow);
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
