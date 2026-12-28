@@ -21,7 +21,7 @@ fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
-        Page::Spaces => (g::APPS, tr("Saved Spaces")),
+        Page::Spaces => (g::WINDOW, tr("Saved Spaces")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
@@ -577,7 +577,11 @@ fn spaces(l: &mut List) {
         }
     }
     if let Some(s) = saved(slot) {
-        let sub = format!("{} windows   ·   {} destinations{}", s.items.len(), s.links.len(), if s.quiet { "   ·   Quiet" } else { "" });
+        let mut sub = plural(s.items.len() as u64, "window", "windows");
+        if s.quiet {
+            sub.push_str("   ·   ");
+            sub.push_str(tr("Quiet"));
+        }
         if let Some(mut q) = l.row(&s.name, &sub, 220.) {
             let (name, cmd) = if m.busy() {
                 (tr("Cancel"), C::Cancel)
@@ -634,7 +638,11 @@ fn spaces(l: &mut List) {
             }
         }
         for link in &s.links {
-            l.row(link, "", 0.);
+            if let Some(mut q) = l.row("", "", 0.) {
+                let glyph = if link.starts_with("http") { g::LINK } else { g::FOLDER };
+                l.ui.p.icon(glyph, q.cut_left(26.), 15., l.ui.c.accent);
+                l.ui.text(link, q, 13., 400, l.ui.c.text);
+            }
         }
         return;
     }
@@ -658,9 +666,17 @@ fn spaces(l: &mut List) {
         let key = (w.hwnd, w.pid);
         let on = m.selected.contains(&key);
         let primary = m.selected.first() == Some(&key);
-        if let Some(mut q) = l.row(label(&w.exe), &w.title, 210.) {
+        if let Some(mut q) = l.row("", " ", 210.) {
+            let id = st.owner.get(&w.hwnd).unwrap_or(&w.exe);
+            let icon = q.cut_left(38.).center(26., 26.);
+            l.ui.picture(&IconRef::App(id.clone()), icon);
+            let mut info = q;
+            info.cut_right(218.);
+            info.cut_top(8.);
+            l.ui.text(&st.app_name(id), info.cut_top(20.), 13.5, 500, l.ui.c.text);
+            l.ui.text(&w.title, info.cut_top(18.), 12., 400, l.ui.c.dim);
             let c = if on { tr("Remove") } else { tr("Select") };
-            l.ui.button(q.cut_right(102.).center(96., 32.), None, c, Kind::Normal, Act::Space(C::Select(w.hwnd, w.pid)));
+            l.ui.button(q.cut_right(102.).center(96., 32.), None, c, Kind::Normal, Act::Space(C::Select(w.hwnd, w.pid))).detail = w.title.clone();
             if on {
                 l.ui.button(q.cut_right(108.).center(102., 32.), None, tr("Primary"), if primary { Kind::Primary } else { Kind::Quiet }, Act::Space(C::Primary(w.hwnd)));
             }
