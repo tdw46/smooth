@@ -142,6 +142,7 @@ pub struct Shown {
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
     pub destination: Option<Landing>,
+    pub layouts: Option<crate::arrange::LayoutShelf>,
 }
 
 impl Shown {
@@ -643,7 +644,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        self.drag_surface(st, motion, if overview { None } else { shown.cargo.as_ref() }, shown.destination, dirty)?;
+        self.drag_surface(st, motion, if overview { None } else { shown.cargo.as_ref() }, shown.destination, shown.layouts, dirty)?;
         if end || st.mission.flight.is_some() {
             if self.lift.take().is_some() {
                 self.thumbs.lower();
@@ -977,7 +978,7 @@ impl Overlay {
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        self.drag_surface(st, motion, cargo, None, dirty)
+        self.drag_surface(st, motion, cargo, None, None, dirty)
     }
 
     #[cfg(test)]
@@ -1003,8 +1004,9 @@ impl Overlay {
         }
     }
 
-    fn drag_surface(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, destination: Option<Landing>, dirty: u32) -> Result<()> {
-        if destination.is_none() && cargo.is_none() && self.cargo.is_none() && self.target.is_none() && self.badge.is_none() {
+    fn drag_surface(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, destination: Option<Landing>, layouts: Option<crate::arrange::LayoutShelf>, dirty: u32) -> Result<()> {
+        let layouts = layouts.filter(|s| s.monitor == self.m.id);
+        if layouts.is_none() && destination.is_none() && cargo.is_none() && self.cargo.is_none() && self.target.is_none() && self.badge.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -1046,7 +1048,18 @@ impl Overlay {
                 r.inset(3.0 * k, 3.0 * k)
             }
         });
-        if let (Some(zone), Some(r)) = (zone.filter(|_| destination.is_none()), to) {
+        if let Some(layouts) = layouts {
+            let what = What::LayoutShelf(layouts);
+            let r = layouts.bounds(self.ctx.w);
+            if let Some(s) = &mut self.badge {
+                s.update(&cx, &what, r, dirty, motion.follow())?;
+            } else {
+                let s = Surface::new(&cx, &self.style, size, &what, r, (0.5, 0.))?;
+                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                s.glass.pop_in((r.cx() * k, 0.), motion.popover())?;
+                self.badge = Some(s);
+            }
+        } else if let (Some(zone), Some(r)) = (zone.filter(|_| destination.is_none()), to) {
             let what = What::Snap(zone);
             let (w, h) = views::size(st, &self.gfx.shared, self.ctx, &what);
             let badge = rect((r.cx() / k - w / 2.0).round(), (r.cy() / k - h / 2.0).round(), w, h);
