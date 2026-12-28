@@ -119,6 +119,25 @@ mod tests {
         assert_eq!(waiting(None, seen, seen, t), None);
     }
     #[test]
+    fn changing_speed_with_missed_frames_settles_exactly() {
+        use smooth_motion::Speed;
+        let a = rect(-1440., 82., 705., 830.);
+        let b = rect(319., 10., 1090., 720.);
+        for ms in [1, 16, 45, 123, 217] {
+            let mut tracks = Tracks::new(a);
+            let now = Instant::now();
+            tracks.go(now, b, Motion { speed: Speed::Relaxed, ..Default::default() });
+            let turn = now + Duration::from_millis(ms);
+            let before = tracks.frame(turn);
+            tracks.go(turn, a, Motion { speed: Speed::Snappy, ..Default::default() });
+            assert_eq!(tracks.frame(turn), before);
+            let finish = turn + Duration::from_secs(3);
+            assert!(tracks.0.iter().all(|v| v.settled(finish)));
+            assert_eq!(tracks.frame(finish), a);
+            assert_eq!(tracks.frame(finish + Duration::from_secs(20)), a);
+        }
+    }
+    #[test]
     fn release_and_reverse_without_a_jump() {
         let a = rect(-1510., 230., 700., 500.);
         let b = rect(-950., 10., 930., 980.);
