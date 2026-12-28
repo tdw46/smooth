@@ -177,16 +177,8 @@ pub fn draw(ui: &mut Ui) {
         let k = ((slot.h - head) / f.h).min(slot.w / f.w);
         let r = slot.center(f.w * k, f.h * k).offset(0., -head * 0.5);
         let ink = smooth_core::color::rgb(0x080913);
-        for i in 1..=7 {
-            let d = i as f32 * 1.7;
-            ui.p.fill(r.inset(-d, -d).offset(0., 3.), 9. + d, ink.alpha(0.027));
-        }
-        ui.p.stroke(r.inset(-0.5, -0.5), 10., 1., smooth_core::color::rgb(0xffffff).alpha(0.32));
         let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
         let app = IconRef::App(id);
-        if r.w > 42. && r.h > 42. {
-            ui.picture(&app, r.center(36., 36.));
-        }
         if r.w > 4. && r.h > 4. {
             ui.out.thumbs.push((w.hwnd, r));
         }

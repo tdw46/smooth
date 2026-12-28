@@ -9,8 +9,8 @@ use crate::win;
 use smooth_compose::parts::Lens;
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{
-    glass::{fade, Crossfade},
-    thumbs::Travel,
+    glass::{fade, go, Crossfade},
+    thumbs::{Travel, PICKER_LIFT},
 };
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_compose::{Glass, Shape};
@@ -173,6 +173,7 @@ pub struct Overlay {
     lens: Lens,
     panorama: ContainerVisual,
     horizon: Option<(Rc<Bitmap>, Layer)>,
+    frost: Option<(Rc<Bitmap>, Layer)>,
     old_walls: Vec<(Layer, Instant)>,
     blends: Vec<Crossfade>,
     started: Option<Instant>,
@@ -263,6 +264,7 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             panorama,
             horizon: None,
+            frost: None,
             old_walls: vec![],
             blends: vec![],
             started: None,
@@ -423,7 +425,13 @@ impl Overlay {
                 self.blends.clear();
                 self.panorama.SetOpacity(1.)?;
             }
+            if st.mission.flight.is_some() {
+                self.picker_frost(st, motion, false)?;
+            }
             self.backdrop(st, motion)?;
+            if st.mission.flight.is_none() {
+                self.picker_frost(st, motion, true)?;
+            }
         }
         if start {
             self.started = Some(Instant::now());
@@ -568,6 +576,9 @@ impl Overlay {
                     if p.what == What::Overview {
                         s.glass.borderless()?;
                         s.glass.show()?;
+                        if !st.mission.flight.is_some_and(|f| f.direct) {
+                            go(&s.glass.root, h!("Offset.Y"), Some(-PICKER_LIFT), 0., motion.overview(), Duration::ZERO)?;
+                        }
                         fade(&s.glass.root, Some(0.), 1., motion.content_in(), Duration::ZERO)?;
                     } else if let Some(spring) = motion.switcher().filter(|_| p.what == What::Switcher) {
                         let start = 0.80;
@@ -584,7 +595,9 @@ impl Overlay {
                         self.thumbs.reset_scale();
                     }
                     if s.what == What::Overview {
-                        s.glass.dissolve(motion.content_out())?;
+                        let spring = motion.overview().filter(|_| self.transit.is_none());
+                        go(&s.glass.root, h!("Offset.Y"), None, -PICKER_LIFT, spring, Duration::ZERO)?;
+                        s.glass.dissolve(spring.map_or(motion.content_out(), |s| s.period() * 5))?;
                     } else {
                         s.glass.pop_out(motion.popover().mul_f32(0.8))?;
                     }
@@ -631,6 +644,34 @@ impl Overlay {
         }
         self.dock = Some(DockFlight { window, restoring: restore, sent: !restore, handoff, end });
         true
+    }
+
+    fn picker_frost(&mut self, st: &State, motion: Motion, visible: bool) -> Result<()> {
+        let model = &st.mission;
+        let key = (model.data.current, self.m.id);
+        let fog = visible.then(|| model.frost.get(&key).zip(model.walls.get(&key))
+            .or_else(|| model.frost.get(&(0, self.m.id)).zip(model.walls.get(&(0, self.m.id))))).flatten();
+        if let Some((bitmap, _)) = fog {
+            if self.frost.as_ref().is_some_and(|(b, layer)| Rc::ptr_eq(b, bitmap) && !layer.stale()) {
+                return Ok(());
+            }
+        }
+        let spring = motion.overview();
+        if let Some((_, layer)) = self.frost.take() {
+            go(&layer.visual, h!("Opacity"), None, 0., spring, Duration::ZERO)?;
+            self.old_walls.push((layer, Instant::now() + spring.map_or(Duration::ZERO, |s| s.period() * 6)));
+        }
+        if let Some((bitmap, wall)) = fog {
+            let layer = self.gfx.layer()?;
+            layer.paint(bitmap.w as f32, bitmap.h as f32, 1., |p| p.image(bitmap, p.area(), 0., 1.))?;
+            layer.stretch()?;
+            let height = self.m.h as f32 * bitmap.h as f32 / wall.h.max(1) as f32;
+            layer.visual.SetSize(windows_numerics::Vector2 { X: self.m.w as f32, Y: height })?;
+            self.panorama.Children()?.InsertAtTop(&layer.visual)?;
+            go(&layer.visual, h!("Opacity"), Some(0.), 1., spring, Duration::ZERO)?;
+            self.frost = Some((bitmap.clone(), layer));
+        }
+        Ok(())
     }
 
     fn backdrop(&mut self, st: &State, motion: Motion) -> Result<()> {
@@ -688,9 +729,10 @@ impl Overlay {
             _ => 1.,
         };
         if end {
+            self.picker_frost(st, motion, false)?;
             self.started = None;
             let transit = self.transit.take();
-            let mut duration = Duration::ZERO;
+            let mut duration = if !another && transit.is_none() { spring.map_or(Duration::ZERO, |s| s.period() * 6) } else { Duration::ZERO };
             if let Some(s) = spring.filter(|_| !another) {
                 let moving = if let Some(f) = transit {
                     let way = Travel::Arrive(f.direction * self.m.w as f32 * 0.18);
@@ -725,6 +767,9 @@ impl Overlay {
         if let Some(f) = st.mission.flight {
             if self.transit.is_none() {
                 if let Some(sheet) = &self.sheet {
+                    if !f.direct {
+                        go(&sheet.glass.root, h!("Offset.Y"), None, -PICKER_LIFT, spring, Duration::ZERO)?;
+                    }
                     fade(&sheet.glass.root, None, 0., if f.direct { Duration::ZERO } else { motion.content_out() }, Duration::ZERO)?;
                 }
                 if let Some(s) = spring {
@@ -743,6 +788,7 @@ impl Overlay {
         if recover {
             self.thumbs.clear();
             if let Some(sheet) = &self.sheet {
+                go(&sheet.glass.root, h!("Offset.Y"), None, 0., spring, Duration::ZERO)?;
                 fade(&sheet.glass.root, None, 1., motion.content_in(), Duration::ZERO)?;
             }
         }
@@ -1111,7 +1157,11 @@ impl Overlay {
                 // The furthest go first, the last one is where the pointer was.
                 let after = motion.wave((last - f) * 0.4);
                 longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                if let Some(spring) = motion.overview().filter(|_| self.side == Side::Panel) {
+                    c.sink(Away { x: pull * 0.35, y: dy, scale: 0.65 }, spring, after)
+                } else {
+                    c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                }
             };
         }
         longest + motion.popover()
@@ -1577,6 +1627,16 @@ mod tests {
         overlay.tick(finish);
         assert!(overlay.blends.is_empty());
         assert!(overlay.returning.is_none() && overlay.old_walls.is_empty());
+        st.mission.frost.insert((2, m.id), Bitmap::new(1, 1, vec![15, 100, 160, 255]));
+        overlay.step_aside(&st, motion, Side::Here, None);
+        overlay.step_aside(&st, motion, Side::Panel, None);
+        overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+        assert!(overlay.frost.is_some());
+        overlay.step_aside(&st, motion, Side::Here, None);
+        overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+        assert!(overlay.frost.is_none());
+        overlay.tick(Instant::now() + Duration::from_secs(2));
+        assert!(overlay.old_walls.is_empty());
         let still = Motion { reduced: true, ..motion };
         overlay.overview_only = true;
         let other = Shown { panel: Some(Panel { what: What::Overview, monitor: -1, from: Rect::default() }), ..Default::default() };

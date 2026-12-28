@@ -124,6 +124,8 @@ pub enum Travel {
     Dock { icon: Rect, restore: bool },
 }
 
+pub const PICKER_LIFT: f32 = 36.;
+
 fn dock_point(window: Rect, scale: f32, icon: Rect) -> (f32, f32, f32) {
     let k = (icon.w / window.w).min(icon.h / window.h).min(1.) * 0.22;
     (scale * k, icon.cx() - window.w * k * 0.5, icon.cy() - window.h * k * 0.5)
@@ -160,11 +162,12 @@ impl Thumbs {
                 let home = original.unwrap_or(current);
                 let interpolate = |t: f32| (1. + (pic.k - 1.) * t, home.x + (current.x - home.x) * t, home.y + (current.y - home.y) * t);
                 let shifted = |q: (f32, f32, f32), x: f32| (q.0 * 0.84, q.1 + x + current.w * 0.08, q.2 + current.h * 0.08);
+                let picker = |progress: f32| (pic.k, current.x, current.y - PICKER_LIFT * (1. - progress));
                 let (start, end, fade) = match way {
                     Travel::Open if original.is_some() => (interpolate(0.), interpolate(1.), None),
-                    Travel::Open => continue,
+                    Travel::Open => (picker(0.), picker(1.), Some((0., 1.))),
                     Travel::Return(t) if original.is_some() => (interpolate(t), interpolate(0.), None),
-                    Travel::Return(_) => (interpolate(1.), interpolate(1.), Some((1., 0.))),
+                    Travel::Return(t) => (picker(t), picker(0.), Some((t.clamp(0., 1.), 0.))),
                     Travel::Depart(x, t) => {
                         let at = if original.is_some() { interpolate(t) } else { interpolate(1.) };
                         (at, shifted(at, -x), Some((1., 0.)))
