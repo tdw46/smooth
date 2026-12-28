@@ -571,11 +571,11 @@ impl Overlay {
     fn backdrop(&mut self, st: &State, motion: Motion) -> Result<()> {
         let mission = &st.mission;
         if self.horizon.is_none() && mission.flight.is_some() {
-            if let Some(source) = mission.walls.get(&(mission.data.current, self.m.id)).or_else(|| mission.walls.get(&(0, self.m.id))).or(st.wallpaper.as_ref()) {
+            if let Some(source) = mission.walls.get(&(mission.data.current, self.m.id)).or_else(|| mission.walls.get(&(0, self.m.id))) {
                 self.set_wall(source, motion, true)?;
             }
         }
-        if let Some(wall) = mission.wall(self.m.id).or(st.wallpaper.as_ref()) {
+        if let Some(wall) = mission.wall(self.m.id) {
             self.set_wall(wall, motion, false)?;
         }
         Ok(())

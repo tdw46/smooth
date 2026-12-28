@@ -117,7 +117,7 @@ fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, Stri
     use wallpaper::Picture;
     let monitors = util::monitors();
     let mut sources = Vec::new();
-    let mut bands = HashMap::new();
+    let mut displays = HashMap::new();
     let paths: Vec<_> = ids
         .iter()
         .filter_map(|&id| {
@@ -130,7 +130,7 @@ fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, Stri
     for m in monitors {
         let scale = m.scale * size_factor;
         let screen = rect(0., 0., m.w as f32 / scale, m.h as f32 / scale);
-        bands.insert(m.id, Picker::new(screen, ids.len()).fade);
+        displays.insert(m.id, ((m.w as u32, m.h as u32), Picker::new(screen, ids.len()).fade));
         let source = wallpaper::current(m.x + m.w / 2, m.y + m.h / 2);
         let k = (2048. / m.w.max(m.h) as f32).min(1.);
         let size = |scale: f32| ((m.w as f32 * scale).round().max(1.) as u32, (m.h as f32 * scale).round().max(1.) as u32);
@@ -147,7 +147,7 @@ fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, Stri
     let mut files = HashMap::<String, Vec<(Slot, u32, u32)>>::new();
     for (slot, src, (w, h)) in sources {
         let key = match &src {
-            Picture::File(path) => format!("{w}/{h}/{path}/{:?}/{:?}", std::fs::metadata(path).and_then(|m| m.modified()).ok(), bands.get(&slot.1)),
+            Picture::File(path) => format!("{w}/{h}/{path}/{:?}/{:?}", std::fs::metadata(path).and_then(|m| m.modified()).ok(), displays.get(&slot.1)),
             Picture::Colour(r, g, b) => format!("{w}/{h}/{r}/{g}/{b}"),
         };
         if previous.get(&slot) != Some(&key) {
@@ -165,15 +165,17 @@ fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, Stri
     }
     for (path, jobs) in files {
         let edge = jobs.iter().map(|(_, w, h)| w.max(h)).max().copied().unwrap_or(1);
-        let Ok(image) = smooth_platform::image::load(&path, edge * 2) else {
+        let Ok((image, original)) = smooth_platform::image::load_with_size(&path, edge * 2) else {
             for (slot, _, _) in jobs {
                 slots.remove(&slot);
             }
             continue;
         };
         for (slot, w, h) in jobs {
-            let mut p = wallpaper::crop(&image, w, h);
-            if let Some(&band) = bands.get(&slot.1) {
+            let display = displays.get(&slot.1);
+            let screen = display.map_or((w, h), |d| d.0);
+            let mut p = wallpaper::fill(&image, original, screen, (w, h));
+            if let Some(&(_, band)) = display {
                 frost_top(&mut p, band);
             }
             changed.insert(slot, p);

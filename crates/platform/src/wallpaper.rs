@@ -56,26 +56,48 @@ pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
     let plain = |r: u8, g: u8, b: u8| Pixels { w, h, bgra: [b, g, r, 255].repeat((w * h) as usize) };
     match p {
         Picture::Colour(r, g, b) => plain(*r, *g, *b),
-        Picture::File(f) => match image::load(f, w.max(h) * 2) {
-            Ok(i) => crop(&i, w, h),
+        Picture::File(f) => match image::load_with_size(f, w.max(h) * 2) {
+            Ok((i, original)) => fill(&i, original, (w, h), (w, h)),
             Err(_) => plain(20, 22, 30),
         },
     }
 }
 pub fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
-    let k = (w as f32 / i.w as f32).max(h as f32 / i.h as f32);
-    let (sw, sh) = ((w as f32 / k) as u32, (h as f32 / k) as u32);
-    let (x, y) = ((i.w - sw.min(i.w)) / 2, (i.h - sh.min(i.h)) / 2);
-    let mut out = Vec::with_capacity((w * h * 4) as usize);
-    for r in 0..h {
-        let sy = (y + (r as f32 / k) as u32).min(i.h - 1);
-        for c in 0..w {
-            let sx = (x + (c as f32 / k) as u32).min(i.w - 1);
-            let at = ((sy * i.w + sx) * 4) as usize;
-            out.extend_from_slice(&i.bgra[at..at + 4]);
+    fill(i, (i.w, i.h), (w, h), (w, h))
+}
+
+fn placement((iw, ih): (u32, u32), (w, h): (u32, u32)) -> (u32, u32, u32, u32) {
+    let scale = (w as f64 / iw as f64).max(h as f64 / ih as f64);
+    let width = (iw as f64 * scale).round() as u32;
+    let height = (ih as f64 * scale).round() as u32;
+    ((width - w) / 2, (height - h) / 3, width, height)
+}
+
+fn samples(origin: u32, span: u32, scaled: u32, decoded: u32, count: u32) -> impl Iterator<Item = (usize, usize, u32)> {
+    let ratio = decoded as f64 / scaled as f64;
+    (0..count).map(move |n| {
+        let pos = ((origin as f64 + (n as f64 + 0.5) * span as f64 / count as f64) * ratio - 0.5).clamp(0., (decoded - 1) as f64);
+        let lo = pos as usize;
+        (lo, (lo + 1).min(decoded as usize - 1), (pos.fract() * 256.).round() as u32)
+    })
+}
+
+pub fn fill(i: &Pixels, original: (u32, u32), screen: (u32, u32), (w, h): (u32, u32)) -> Pixels {
+    let (left, top, width, height) = placement(original, screen);
+    let xs: Vec<_> = samples(left, screen.0, width, i.w, w).collect();
+    let mut bgra = Vec::with_capacity(w as usize * h as usize * 4);
+    let stride = i.w as usize * 4;
+    for (y0, y1, dy) in samples(top, screen.1, height, i.h, h) {
+        let row = |y: usize| &i.bgra[y * stride..(y + 1) * stride];
+        let (a, b) = (row(y0), row(y1));
+        for &(x0, x1, dx) in &xs {
+            let mix = |line: &[u8], c: usize| line[x0 * 4 + c] as u32 * (256 - dx) + line[x1 * 4 + c] as u32 * dx;
+            for c in 0..4 {
+                bgra.push(((mix(a, c) * (256 - dy) + mix(b, c) * dy + 32768) >> 16) as u8);
+            }
         }
     }
-    Pixels { w, h, bgra: out }
+    Pixels { w, h, bgra }
 }
 
 pub fn set(path: &str) -> bool {
@@ -114,4 +136,27 @@ pub fn choices(max: usize) -> Vec<String> {
     }
     out.truncate(max);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_fill_on_ultrawide_and_portrait() {
+        assert_eq!(placement((6000, 4000), (3440, 1440)), (0, 284, 3440, 2293));
+        assert_eq!(placement((6000, 4000), (1080, 1920)), (900, 0, 2880, 1920));
+        assert_eq!(placement((3840, 2160), (1920, 1080)), (0, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn cache_sizes_share_the_physical_crop() {
+        let source = Pixels { w: 7, h: 6, bgra: (0..6).flat_map(|y| [y * 40, 0, 0, 255].repeat(7)).collect() };
+        let render = |size| fill(&source, (7, 6), (7, 3), size);
+        let native = render((7, 3));
+        assert_eq!(native.bgra, source.bgra[28..112]);
+        assert_eq!(render((2, 1)).bgra, [80, 0, 0, 255].repeat(2));
+        assert_eq!(render((1, 2)).bgra, [50, 0, 0, 255, 110, 0, 0, 255]);
+        assert_eq!(fill(&source, (7, 7), (7, 7), (7, 6)).bgra, source.bgra);
+    }
 }
