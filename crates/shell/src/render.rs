@@ -235,6 +235,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into(), false),
         "task-tip" => What::Tip(format!("{} Notes", tr("End task")), true),
+        "settings-spaces" | "settings-spaces-new" => {
+            use smooth_core::config::{Place, Space};
+            let item = |exe: &str, bounds| Place { exe: exe.into(), display: "1".into(), bounds };
+            st.cfg.spaces.push(Space {
+                slot: 1,
+                name: "Create".into(),
+                quiet: true,
+                items: vec![item("Blender.exe", [0., 0., 0.6, 1.]), item("Edge.exe", [0.6, 0., 0.4, 0.5]), item("Edge.exe", [0.6, 0.5, 0.4, 0.5])],
+                links: vec!["https://docs.blender.org".into()],
+            });
+            if name.ends_with("-new") {
+                st.spaces.index = 1;
+                st.drafts.insert(Field::SpaceName, TextBox::new("Writing"));
+                for w in &mut st.wins {
+                    w.exe = format!("{}.exe", w.aumid)
+                }
+                if let Some(w) = st.wins.iter().find(|w| !w.minimized) {
+                    st.spaces.selected.push((w.hwnd, w.pid));
+                }
+            }
+            What::Settings(Page::Spaces)
+        }
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),

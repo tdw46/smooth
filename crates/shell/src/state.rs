@@ -80,6 +80,7 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Spaces,
     Home,
     Search,
     Alerts,
@@ -90,7 +91,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Spaces, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,6 +105,8 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Desktop,
+    SpaceName,
+    SpaceTarget,
     Search,
     Todo,
     Agenda,
@@ -233,6 +236,8 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    TileMaximized,
+    Space(crate::spaces::Command),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -357,6 +362,7 @@ pub enum Pill {
 }
 
 pub struct State {
+    pub spaces: crate::spaces::Manager,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
@@ -454,6 +460,7 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            spaces: Default::default(),
             cfg,
             look,
             accent,

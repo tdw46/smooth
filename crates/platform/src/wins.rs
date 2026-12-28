@@ -371,13 +371,36 @@ pub fn work_area(m: &crate::util::Monitor, top: bool, band: i32) -> Option<Rect>
     unsafe {
         GetMonitorInfoW(HMONITOR(m.id as *mut _), &mut info).ok().ok()?;
     }
-    let mut work = info.rcWork;
+    Some(reserved_work(m, info.rcWork, top, band))
+}
+
+fn reserved_work(m: &crate::util::Monitor, mut work: RECT, top: bool, band: i32) -> Rect {
     if top {
         work.top = work.top.max(m.y + band)
     } else {
         work.bottom = work.bottom.min(m.y + m.h - band)
     }
-    Some(from(work))
+    from(work)
+}
+
+#[test]
+fn reserve_bar_once_across_display_scales() {
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.] {
+        let m = crate::util::Monitor { id: 1, name: String::new(), x: -1351, y: -199, w: 1351, h: 2401, scale, primary: false };
+        let bounds = RECT { left: m.x, top: m.y, right: 0, bottom: m.y + m.h };
+        let band = (52. * scale).round() as i32;
+        for top in [false, true] {
+            assert_eq!(reserved_work(&m, bounds, top, 0), from(bounds));
+            let mut already = bounds;
+            if top {
+                already.top += band;
+            } else {
+                already.bottom -= band;
+            }
+            assert_eq!(reserved_work(&m, bounds, top, band), from(already));
+            assert_eq!(reserved_work(&m, already, top, band), from(already));
+        }
+    }
 }
 
 impl Tile {
@@ -395,15 +418,40 @@ impl Tile {
     }
 
     pub fn candidate(h: isize) -> bool {
+        Self::eligible(h) && !unsafe { IsZoomed(hwnd(h)).as_bool() }
+    }
+
+    fn eligible(h: isize) -> bool {
         let w = hwnd(h);
         unsafe {
             let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
             let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
             style.contains(WS_THICKFRAME)
-                && (style & (WS_CHILD | WS_DISABLED | WS_MAXIMIZE | WS_MINIMIZE)).0 == 0
+                && (style & (WS_CHILD | WS_DISABLED | WS_MINIMIZE)).0 == 0
                 && (ex & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE)).0 == 0
                 && !GetWindow(w, GW_OWNER).is_ok_and(|o| !o.is_invalid())
                 && w != GetShellWindow()
+        }
+    }
+
+    pub fn restore_maximized(h: isize, expected_pid: u32) -> bool {
+        let w = hwnd(h);
+        unsafe {
+            if !IsZoomed(w).as_bool() || !Self::eligible(h) || !on_taskbar(w, false) || hung(h) || fullscreen(h).is_some() {
+                return false;
+            }
+            let Some(owner) = identity(w) else { return false };
+            if owner.0 != expected_pid || owner.0 == std::process::id() || elevated(owner.0) {
+                return false;
+            }
+            let window = Movable { h, owner, monitor: id_of(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)) };
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if window.native_loop() != Some(false) || GetWindowPlacement(w, &mut p).is_err() || p.showCmd != SW_SHOWMAXIMIZED.0 as u32 || identity(w) != Some(owner) {
+                return false;
+            }
+            p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+            p.flags = WPF_ASYNCWINDOWPLACEMENT;
+            SetWindowPlacement(w, &p).is_ok()
         }
     }
 
@@ -441,6 +489,9 @@ impl Tile {
             let minimum = ((size.ptMinTrackSize.x as f32 - frame.w).max(240. * scale), (size.ptMinTrackSize.y as f32 - frame.h).max(160. * scale));
             Some(Self { window, original, frame, minimum })
         }
+    }
+    pub fn visible(self) -> Rect {
+        rect(self.original.x + self.frame.x, self.original.y + self.frame.y, self.original.w - self.frame.w, self.original.h - self.frame.h)
     }
     pub fn destination(self, r: Rect) -> Option<Rect> {
         (r.w >= self.minimum.0 && r.h >= self.minimum.1).then(|| rect(r.x - self.frame.x, r.y - self.frame.y, r.w + self.frame.w, r.h + self.frame.h))

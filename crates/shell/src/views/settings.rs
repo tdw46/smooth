@@ -21,6 +21,7 @@ fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
+        Page::Spaces => (g::APPS, tr("Saved Spaces")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
@@ -243,10 +244,14 @@ fn rows(l: &mut List, p: Page) {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
         }
+        Page::Spaces => spaces(l),
         Page::Bar => {
             l.section(tr("Window management"));
             l.toggle(tr("Title bar snapping"), tr("Drag to an edge or corner. Hold Shift to bypass."), cfg.bar.title_snap, |c| c.bar.title_snap ^= true);
             l.toggle(tr("Automatic tiling"), tr("Reflow windows as apps open and close"), cfg.bar.auto_tile, |c| c.bar.auto_tile ^= true);
+            if cfg.bar.auto_tile {
+                l.button(tr("Maximized windows"), tr("Restore eligible windows on this display once"), tr("Tile now"), Act::TileMaximized);
+            }
             l.toggle(tr("Spring snapping"), tr("Animate layouts and snap taskbar previews"), cfg.bar.spring_snap, |c| c.bar.spring_snap ^= true);
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
@@ -539,4 +544,133 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+fn spaces(l: &mut List) {
+    use crate::spaces::{label, Command as C};
+    let st = l.ui.st;
+    let m = &st.spaces;
+    let saved = |slot| st.cfg.spaces.iter().find(|s| s.slot == slot);
+    let slot = m.slot();
+    let a = l.a.cut_top(50.);
+    if !l.dry {
+        let w = a.w / 9.;
+        for i in 0..9 {
+            let q = rect(a.x + i as f32 * w, a.y, w, a.h).inset(3., 6.);
+            let on = m.index == i;
+            let s = saved(i + 1);
+            let title = format!("{}", i + 1);
+            let spot = l.ui.button(q, None, &title, if on { Kind::Primary } else { Kind::Normal }, Act::Space(C::Slot(i)));
+            spot.role = Role::Radio(on);
+            if let Some(s) = s {
+                spot.detail = s.name.clone();
+                l.ui.p.circle(q.right() - 10., q.y + 9., 2.5, if on { l.ui.c.on_accent } else { l.ui.c.accent });
+            }
+        }
+    }
+    if !m.status.is_empty() {
+        l.note(&m.status)
+    }
+    if let Some(i) = m.silenced {
+        if let Some(mut q) = l.row(tr("Do not disturb"), &format!("Space {i} · Smooth notifications paused"), 100.) {
+            l.ui.button(q.cut_right(100.).center(96., 32.), None, tr("Resume"), Kind::Normal, Act::Space(C::Resume));
+        }
+    }
+    if let Some(s) = saved(slot) {
+        let sub = format!("{} windows   ·   {} destinations{}", s.items.len(), s.links.len(), if s.quiet { "   ·   Quiet" } else { "" });
+        if let Some(mut q) = l.row(&s.name, &sub, 220.) {
+            let (name, cmd) = if m.busy() {
+                (tr("Cancel"), C::Cancel)
+            } else if m.confirm {
+                (tr("Delete"), C::Delete)
+            } else {
+                (tr("Open"), C::Recall)
+            };
+            l.ui.button(q.cut_right(112.).center(104., 34.), None, name, Kind::Primary, Act::Space(cmd));
+            if !m.busy() {
+                let (name, cmd) = if m.confirm { (tr("Cancel"), C::Cancel) } else { (tr("Delete"), C::Delete) };
+                l.ui.button(q.cut_right(106.).center(100., 34.), None, name, Kind::Quiet, Act::Space(cmd));
+            }
+        }
+        if m.confirm {
+            l.note("Delete this saved space? Open apps will stay in place.")
+        }
+        if !s.items.is_empty() {
+            let mut displays = vec![];
+            for p in &s.items {
+                if !displays.contains(&&p.display) {
+                    displays.push(&p.display)
+                }
+            }
+            let r = l.a.cut_top(148.).inset(2., 5.);
+            if !l.dry {
+                let w = (r.w / displays.len() as f32).min(260.);
+                let c = l.ui.c;
+                for (j, d) in displays.iter().enumerate() {
+                    let q = rect(r.cx() - w * displays.len() as f32 / 2. + j as f32 * w, r.y, w, r.h).inset(4., 0.);
+                    l.ui.p.fill(q, 15., c.card);
+                    let q = q.inset(6., 6.);
+                    for (i, p) in s.items.iter().enumerate().filter(|(_, p)| &p.display == *d).rev() {
+                        let [x, y, b, h] = p.bounds.map(|v| if v.is_finite() { v.clamp(0., 1.) } else { 0. });
+                        let box_ = rect(q.x + x * q.w, q.y + y * q.h, b.min(1. - x) * q.w, h.min(1. - y) * q.h);
+                        if box_.w < 10. || box_.h < 10. {
+                            continue;
+                        }
+                        let tile = box_.inset(2., 2.);
+                        l.ui.p.fill(tile, 8., if i == 0 { c.accent } else { c.track });
+                        if tile.w > 22. && tile.h > 18. {
+                            l.ui.text(&format!("{}", i + 1), tile.center(10., 16.), 12., 600, if i == 0 { c.on_accent } else { c.text });
+                        }
+                    }
+                }
+            }
+        }
+        for (i, p) in s.items.iter().enumerate() {
+            let title = format!("{}     {}", i + 1, label(&p.exe));
+            if let Some(mut r) = l.row(&title, "", 110.) {
+                if i == 0 {
+                    l.ui.text(tr("Primary"), r.cut_right(90.), 12., 600, l.ui.c.accent);
+                }
+            }
+        }
+        for link in &s.links {
+            l.row(link, "", 0.);
+        }
+        return;
+    }
+    if let Some(mut r) = l.row(tr("New space"), "Save current positions on this PC", 104.) {
+        l.ui.button(r.cut_right(104.).center(100., 34.), None, tr("Save"), Kind::Primary, Act::Space(C::Save));
+    }
+    l.field(tr("Space name"), "", Field::SpaceName, "Create");
+    l.switch(tr("Do not disturb"), "Pause Smooth notifications until you resume or change spaces", m.quiet, Act::Space(C::Quiet));
+    if let Some(mut q) = l.row(tr("Folder or web page"), "Stored as plain text in settings", 344.) {
+        l.ui.button(q.cut_right(82.).center(76., 32.), None, tr("Add"), Kind::Normal, Act::Space(C::Add));
+        l.ui.field(q.cut_right(260.).center(250., 34.), Field::SpaceTarget, "C:\\…   /   https://…", None, 13.);
+    }
+    for (i, s) in m.links.iter().enumerate() {
+        if let Some(mut r) = l.row(s, "", 38.) {
+            l.ui.icon_button(r.cut_right(32.).center(30., 30.), g::CLOSE, tr("Delete"), Act::Space(C::Remove(i)));
+        }
+    }
+    l.section(tr("Open apps"));
+    l.note("Choose up to nine restored, resizable windows. The primary window comes forward first. Switching slots clears unsaved selections.");
+    for w in st.wins.iter().filter(|w| !w.exe.is_empty() && !w.minimized) {
+        let key = (w.hwnd, w.pid);
+        let on = m.selected.contains(&key);
+        let primary = m.selected.first() == Some(&key);
+        if let Some(mut q) = l.row(label(&w.exe), &w.title, 210.) {
+            let c = if on { tr("Remove") } else { tr("Select") };
+            l.ui.button(q.cut_right(102.).center(96., 32.), None, c, Kind::Normal, Act::Space(C::Select(w.hwnd, w.pid)));
+            if on {
+                l.ui.button(q.cut_right(108.).center(102., 32.), None, tr("Primary"), if primary { Kind::Primary } else { Kind::Quiet }, Act::Space(C::Primary(w.hwnd)));
+            }
+        }
+    }
+    for &(h, pid) in &m.selected {
+        if !st.wins.iter().any(|w| w.hwnd == h && w.pid == pid && !w.minimized) {
+            if let Some(mut q) = l.row("Window unavailable", "", 110.) {
+                l.ui.button(q.cut_right(102.).center(96., 32.), None, tr("Remove"), Kind::Normal, Act::Space(C::Select(h, pid)));
+            }
+        }
+    }
 }
