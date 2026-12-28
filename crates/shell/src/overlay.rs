@@ -143,7 +143,9 @@ pub enum Slot {
 }
 
 struct DockFlight {
-    restore: Option<DockWindow>,
+    window: DockWindow,
+    restoring: bool,
+    sent: bool,
     handoff: Instant,
     end: Instant,
 }
@@ -592,7 +594,7 @@ impl Overlay {
         if self.overview_only || self.side != Side::Here || self.returning.is_some() || self.cargo.is_some() || self.transit.is_some() {
             return false;
         }
-        let Some(window) = DockWindow::capture(h, restore) else { return false };
+        let Some(mut window) = DockWindow::capture(h, restore) else { return false };
         let frame = window.frame.offset(-self.m.x as f32, -self.m.y as f32);
         if !rect(0., 0., self.m.w as f32, self.m.h as f32).contains(frame.cx(), frame.cy()) {
             return false;
@@ -606,7 +608,11 @@ impl Overlay {
         let now = Instant::now();
         let end = now + Duration::from_secs_f32(spring.settle(0.0005));
         let handoff = now + Duration::from_secs_f32(if spring.zeta < 1. { 4.1 } else { 6. } / spring.omega);
-        self.dock = Some(DockFlight { restore: restore.then_some(window), handoff, end });
+        if !restore && !window.suppress() {
+            self.thumbs.clear();
+            return false;
+        }
+        self.dock = Some(DockFlight { window, restoring: restore, sent: !restore, handoff, end });
         true
     }
 
@@ -1245,12 +1251,18 @@ impl Overlay {
             }
         }
         if let Some(flight) = &mut self.dock {
-            if now >= flight.handoff {
-                if flight.restore.take().is_some_and(|w| !w.restore()) {
-                    flight.end = now;
+            if !flight.sent {
+                if now >= flight.handoff {
+                    flight.sent = true;
+                    if !flight.window.restore() {
+                        flight.end = now;
+                    }
+                } else {
+                    soon(Some(flight.handoff));
                 }
-            } else if flight.restore.is_some() {
-                soon(Some(flight.handoff));
+            }
+            if flight.sent && flight.window.pending(flight.restoring) {
+                soon(Some(now + Duration::from_millis(12)));
             }
             if now >= flight.end {
                 self.dock = None;

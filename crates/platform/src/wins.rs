@@ -622,6 +622,13 @@ pub struct DockWindow {
     pub frame: Rect,
     owner: (u32, u64),
     front: isize,
+    suppressed: bool,
+}
+
+impl Drop for DockWindow {
+    fn drop(&mut self) {
+        self.resume();
+    }
 }
 
 impl DockWindow {
@@ -647,15 +654,40 @@ impl DockWindow {
                 DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
                 from(r)
             };
-            (frame.w > 0. && frame.h > 0.).then_some(Self { h, frame, owner, front: foreground() })
+            (frame.w > 0. && frame.h > 0.).then_some(Self { h, frame, owner, front: foreground(), suppressed: false })
         }
     }
 
-    pub fn restore(&self) -> bool {
+    fn transitions(&self, disabled: bool) -> bool {
+        let w = hwnd(self.h);
+        let value = BOOL::from(disabled);
+        identity(w) == Some(self.owner) && unsafe { DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &value as *const _ as _, size_of::<BOOL>() as u32) }.is_ok()
+    }
+
+    pub fn suppress(&mut self) -> bool {
+        self.suppressed = self.transitions(true);
+        self.suppressed
+    }
+
+    fn resume(&mut self) {
+        if self.suppressed && self.transitions(false) {
+            self.suppressed = false;
+        }
+    }
+
+    pub fn pending(&mut self, restoring: bool) -> bool {
+        if self.suppressed && unsafe { IsIconic(hwnd(self.h)) }.as_bool() != restoring {
+            self.resume();
+        }
+        self.suppressed
+    }
+
+    pub fn restore(&mut self) -> bool {
         let w = hwnd(self.h);
         if foreground() != self.front || !unsafe { IsIconic(w) }.as_bool() || !on_taskbar(w, false) || identity(w) != Some(self.owner) {
             return false;
         }
+        self.suppress();
         activate(self.h);
         true
     }
