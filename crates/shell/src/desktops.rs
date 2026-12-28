@@ -228,7 +228,12 @@ fn shell_pid() -> Option<u32> {
         return None;
     }
     let pid = wins::pid(hwnd);
-    (pid != 0 && util::process_path(pid)?.rsplit('\\').next()?.eq_ignore_ascii_case("explorer.exe")).then_some(pid)
+    (pid != 0 && desktop_host(&util::process_path(pid)?)).then_some(pid)
+}
+
+fn desktop_host(path: &str) -> bool {
+    let name = path.rsplit('\\').next().unwrap_or_default();
+    name.eq_ignore_ascii_case("explorer.exe") || name.eq_ignore_ascii_case("ShellAppRuntime.exe")
 }
 
 fn next_request(rx: &std::sync::mpsc::Receiver<Request>, watching: bool, available: bool, owner: Option<u32>) -> Request {
@@ -567,6 +572,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_hosts_with_and_without_explorer() {
+        assert!(desktop_host(r"C:\Windows\explorer.exe"));
+        assert!(desktop_host(r"C:\Windows\System32\ShellAppRuntime.EXE"));
+        assert!(!desktop_host(r"C:\Windows\OtherShellAppRuntime.exe"));
+        assert!(!desktop_host(""));
+    }
     #[test]
     fn target_wall_precedes_native_switch_and_keeps_monitor_crop() {
         let mut m = Model::default();
@@ -688,7 +701,7 @@ mod tests {
     #[ignore = "requires Windows virtual desktops"]
     fn native_desktop_snapshot() {
         assert!(supported());
-        let data = snapshot(true).unwrap();
+        let data = verified_snapshot(shell_pid(), || snapshot(true), shell_pid).unwrap();
         let ids: Vec<_> = data.desktops.iter().map(|d| d.0).collect();
         let mut key = HashMap::new();
         let walls = backgrounds(&ids, 1., &mut key).unwrap();
