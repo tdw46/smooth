@@ -6,6 +6,7 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| Glass handoff | feature/mission-glass-handoff on feature/adaptive-drag | Rustyfiles keeps its last glass frame while SmoothMissionBackdrop is set on SmoothShellHost, through the return on every display. |
 | Dock handoff | feature/dock-native-handoff on the combined fork after feature/dock-window-springs | Keep a single spring during a dock minimize and restore |
 | Portrait snapping | feature/portrait-snap on feature/dock-native-handoff | Test corners, top and bottom halves on a secondary display without a dock |
 | Adaptive dragging | feature/adaptive-drag on feature/portrait-snap | Drag with Alt, release Alt to undo, or drop to keep the new layout |
