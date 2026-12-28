@@ -113,18 +113,25 @@ impl Model {
     }
 }
 
+fn assigned_wallpaper(id: u128) -> Option<String> {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops\{{{:?}}}", GUID::from_u128(id));
+    util::reg_text(HKEY_CURRENT_USER, &key, "Wallpaper").map(|p| p.trim().to_owned()).filter(|p| std::path::Path::new(p).is_file())
+}
+
+fn desktop_picture(id: u128) -> Option<String> {
+    assigned_wallpaper(id).or_else(|| {
+        let path = winvd::get_desktop(GUID::from_u128(id)).get_wallpaper().ok()?;
+        std::path::Path::new(&path).is_file().then_some(path)
+    })
+}
+
 fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, String>) -> Option<Backgrounds> {
     use wallpaper::Picture;
     let monitors = util::monitors();
     let mut sources = Vec::new();
     let mut displays = HashMap::new();
-    let paths: Vec<_> = ids
-        .iter()
-        .filter_map(|&id| {
-            let path = winvd::get_desktop(GUID::from_u128(id)).get_wallpaper().ok()?;
-            std::path::Path::new(&path).is_file().then_some((id, path))
-        })
-        .collect();
+    let paths: Vec<_> = ids.iter().filter_map(|&id| desktop_picture(id).map(|p| (id, p))).collect();
     let area = monitors.iter().map(|m| m.w as f32 * m.h as f32).sum::<f32>() * paths.len() as f32;
     let budget = (12_000_000. / area.max(1.)).sqrt().min(1.);
     for m in monitors {
@@ -708,6 +715,15 @@ mod tests {
         let monitors = util::monitors();
         assert!(monitors.iter().all(|m| walls.changed.contains_key(&(0, m.id))));
         for &id in &ids {
+            if let Some(path) = assigned_wallpaper(id) {
+                let native = winvd::get_desktop(GUID::from_u128(id)).get_wallpaper();
+                eprintln!("Assigned desktop image present, service agrees: {}", native.as_deref().is_ok_and(|p| p.eq_ignore_ascii_case(&path)));
+                assert!(desktop_picture(id).is_some_and(|p| p == path));
+                assert!(walls.changed.contains_key(&(id, 0)));
+                for m in &monitors {
+                    assert!(key[&(id, m.id)].contains(&path));
+                }
+            }
             if walls.changed.contains_key(&(id, 0)) {
                 assert!(monitors.iter().all(|m| walls.changed.contains_key(&(id, m.id))));
             }
