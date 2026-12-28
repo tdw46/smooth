@@ -71,6 +71,7 @@ const NOTCH: f32 = 92.0;
 
 #[derive(PartialEq)]
 pub enum Pressed {
+    Shelf(crate::shelf::Action),
     Window(isize, u32),
     Desktop(u128),
     Rename(u128),
@@ -81,6 +82,7 @@ pub enum Pressed {
 impl Pressed {
     fn new(act: &Act, label: &str) -> Self {
         match act {
+            Act::Shelf(cmd) => Self::Shelf(*cmd),
             Act::MissionWindow(h, pid) => Self::Window(*h, *pid),
             Act::Desktop(id) => Self::Desktop(*id),
             Act::NameDesktop(id) => Self::Rename(*id),
@@ -135,6 +137,12 @@ impl App {
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, 30);
     }
+    fn overview_hit(&self, sx: i32, sy: i32) -> Option<Act> {
+        let screen = self.screen(util::monitor_at(sx, sy))?;
+        let (x, y) = screen.desktop_point(sx, sy);
+        let (Slot::Sheet, Some(p)) = screen.hit(&self.st, x, y)? else { return None };
+        Some(screen.spot(Slot::Sheet, p)?.0.act.clone())
+    }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let pos = (sx, sy);
@@ -163,7 +171,7 @@ impl App {
                     self.take_out(id, scale);
                 }
             }
-            Grab::Press { slot, place, x: px, y: py, drag, button, .. } => {
+            Grab::Press { slot, place, x: px, y: py, drag, button, pressed, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
                     return;
@@ -185,11 +193,21 @@ impl App {
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
-                    (Slot::Sheet, None) if far > WINDOW_DRAG && self.panel() == Some(&What::Overview) => {
-                        let Some((Act::MissionWindow(h, _), _)) = self.screens[n].spot(Slot::Sheet, *place).map(|(s, r)| (s.act.clone(), r)) else { return };
-                        let preview = Cargo { win: h, at: self.last, grip: (crate::views::widgets::PREVIEW.0 / 2., -12.), home: Default::default(), to: None };
+                    (Slot::Sheet, None) if (far > WINDOW_DRAG || self.shown.cargo.is_some()) && self.panel() == Some(&What::Overview) => {
+                        let Pressed::Window(handle, _) = *pressed else { return };
+                        let h = handle;
+                        let over = match self.overview_hit(sx, sy) {
+                            Some(Act::Shelf(cmd)) => Some(cmd),
+                            _ => None,
+                        };
+                        self.shelf_hover(over);
+                        let preview = Cargo { win: h, at: self.last, grip: (-18., -18.), home: Default::default(), to: None };
+                        for screen in &mut self.screens {
+                            if screen.concerns(&preview) || self.shown.cargo.as_ref().is_some_and(|old| screen.concerns(old)) {
+                                let _ = screen.haul(&self.st, self.motion, Some(&preview), 0);
+                            }
+                        }
                         self.shown.cargo = Some(preview);
-                        let _ = self.screens[n].haul(&self.st, self.motion, Some(&preview), 0);
                         self.point(n, Some((x, y)));
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
@@ -492,7 +510,9 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
-        if self.panel() == Some(&What::Overview) && self.shown.cargo.take().is_some() {
+        let carrying = self.panel() == Some(&What::Overview) && self.shown.cargo.take().is_some();
+        if carrying {
+            self.st.shelf.target = None;
             self.dirty |= topic::VIEW;
         }
         win::capture(None);
@@ -501,18 +521,23 @@ impl App {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
+                if carrying {
+                    if let Pressed::Window(handle, pid) = &pressed {
+                        if let Some(target) = self.overview_hit(sx, sy) {
+                            match target {
+                                Act::Desktop(id) if id != self.st.mission.data.current => self.request_desktop(crate::desktops::Request::Move(*handle, *pid, id)),
+                                Act::Shelf(crate::shelf::Action::Open(id)) => self.shelf_drop(*handle, *pid, id),
+                                Act::Shelf(crate::shelf::Action::New) => self.shelf_drop(*handle, *pid, 0),
+                                _ => {}
+                            }
+                        }
+                    }
+                    return;
+                }
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
                 if Pressed::new(&spot.act, &spot.label) != pressed {
                     return;
-                }
-                if let (Button::Left, Act::MissionWindow(handle, pid), Some((Slot::Sheet, Some(to)))) = (button, &spot.act, hit) {
-                    if let Some((Act::Desktop(id), _)) = self.screens[n].spot(Slot::Sheet, to).map(|(s, r)| (s.act.clone(), r)) {
-                        if id != self.st.mission.data.current {
-                            self.request_desktop(crate::desktops::Request::Move(*handle, *pid, id));
-                        }
-                        return;
-                    }
                 }
                 if hit != Some((slot, Some(place))) || task_target(&spot.act) != target {
                     return;
@@ -566,6 +591,7 @@ impl App {
     }
     /// The button was released where we could not see it.
     pub fn let_go(&mut self) {
+        self.st.shelf.target = None;
         if self.panel() == Some(&What::Overview) && self.shown.cargo.take().is_some() {
             self.dirty |= topic::VIEW;
         }
@@ -877,7 +903,23 @@ impl App {
         }
         let menu = self.shown.menu.is_some();
         if self.panel() == Some(&What::Overview) && !menu {
-            if self.st.field == Some(Field::Desktop) {
+            if k == VK_ESCAPE && self.st.shelf.expanded {
+                if self.shown.cargo.is_some() {
+                    self.let_go();
+                    win::capture(None);
+                } else if self.st.shelf.mode != crate::shelf::Mode::Browse {
+                    self.shelf_action(crate::shelf::Action::Back);
+                } else {
+                    self.shelf_action(crate::shelf::Action::Toggle);
+                }
+                return;
+            }
+            if self.st.field == Some(Field::LayoutName) {
+                if k == VK_RETURN {
+                    self.submit(Field::LayoutName);
+                    return;
+                }
+            } else if self.st.field == Some(Field::Desktop) {
                 match k {
                     VK_ESCAPE => {
                         self.st.mission.editing = None;

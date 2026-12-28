@@ -159,6 +159,7 @@ pub fn draw(ui: &mut Ui) {
     );
     let strip = ui.out.thumbs.len();
     desktop_strip(ui, &picker);
+    super::spaces::draw(ui, &mut area);
     ui.out.thumbs[strip..].reverse();
     let windows = ui.out.thumbs.len();
     let data = &st.mission.data;
@@ -197,7 +198,22 @@ pub fn draw(ui: &mut Ui) {
             ui.picture(&app, title.cut_left(22.).center(16., 16.));
             ui.text(&w.title, title, 12., 500, smooth_core::color::rgb(0xffffff));
         }
-        ui.spot(slot, &w.title, 10., Act::MissionWindow(w.hwnd, w.pid));
+        if matches!(st.shelf.mode, crate::shelf::Mode::Capture(_)) {
+            use crate::shelf::Action;
+            let selected = st.shelf.selected.iter().position(|k| *k == (w.hwnd, w.pid));
+            if let Some(i) = selected {
+                ui.p.stroke(r.inset(-2., -2.), 11., 3., c.accent);
+                let tag = rect(r.x, r.bottom() + 4., if i == 0 { 72. } else { 24. }, 22.);
+                ui.p.fill(tag, 11., c.accent);
+                let title = if i == 0 { smooth_core::i18n::tr("Primary").to_owned() } else { (i + 1).to_string() };
+                ui.center(&title, tag, 11.5, 600, c.on_accent);
+            }
+            let spot = ui.spot(slot, &w.title, 10., Act::Shelf(Action::Pick(w.hwnd, w.pid)));
+            spot.alt = Act::Shelf(Action::First(w.hwnd, w.pid));
+            spot.role = Role::Radio(selected.is_some());
+        } else {
+            ui.spot(slot, &w.title, 10., Act::MissionWindow(w.hwnd, w.pid));
+        }
     }
     ui.out.thumbs[windows..].reverse();
 }

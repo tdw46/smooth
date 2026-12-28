@@ -2,7 +2,9 @@ use crate::app::{App, Tick};
 use crate::glide::Glide;
 use crate::state::Field;
 use crate::views::topic;
-use smooth_core::config::{Edge, Place, Space};
+#[cfg(test)]
+use smooth_core::config::Place;
+use smooth_core::config::{Edge, Space};
 use smooth_core::edit::TextBox;
 use smooth_core::{rect, Rect};
 use smooth_platform::{
@@ -36,7 +38,7 @@ pub struct Manager {
     pub silenced: Option<u8>,
     pub confirm: bool,
     pub status: String,
-    identities: HashMap<u8, Vec<Option<Movable>>>,
+    pub(crate) identities: HashMap<u8, Vec<Option<Movable>>>,
     pending: Option<Recall>,
 }
 
@@ -71,7 +73,7 @@ fn target(s: &str) -> bool {
     matches!(s.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\' | b'/', ..]) && std::path::Path::new(s).is_dir()
 }
 
-fn relative(r: Rect, a: Rect) -> [f32; 4] {
+pub(crate) fn relative(r: Rect, a: Rect) -> [f32; 4] {
     [(r.x - a.x) / a.w, (r.y - a.y) / a.h, r.w / a.w, r.h / a.h]
 }
 fn restore([x, y, w, h]: [f32; 4], a: Rect) -> Option<Rect> {
@@ -110,7 +112,7 @@ fn choose<'a>(list: &'a [Win], space: &'a Space, i: usize, ids: &[Option<Movable
 }
 
 impl App {
-    fn space_work(&self, monitor: isize) -> Option<Rect> {
+    pub(crate) fn space_work(&self, monitor: isize) -> Option<Rect> {
         let s = self.screen(monitor)?;
         if self.covered.contains(&monitor) {
             return None;
@@ -119,7 +121,6 @@ impl App {
     }
 
     fn space_capture(&mut self) -> Result<(), String> {
-        let list = wins::Lister::default().list();
         let m = &self.st.spaces;
         let name = self.st.draft(Field::SpaceName).trim();
         if name.is_empty() || name.chars().count() > 64 {
@@ -128,15 +129,18 @@ impl App {
         if !self.st.draft(Field::SpaceTarget).trim().is_empty() {
             return Err("Add or clear the folder or web address first.".into());
         }
-        let mut space = Space { slot: m.slot(), name: name.into(), quiet: m.quiet, links: m.links.clone(), items: vec![] };
+        let space = Space { slot: m.slot(), name: name.into(), quiet: m.quiet, links: m.links.clone(), items: vec![] };
+        self.save_layout(space, &m.selected.clone())
+    }
+
+    pub(crate) fn save_layout(&mut self, mut space: Space, selected: &[(isize, u32)]) -> Result<(), String> {
+        let list = wins::Lister::default().list();
         let mut ids = vec![];
-        for &(h, pid) in &m.selected {
+        for &(h, pid) in selected {
             let w = list.iter().find(|w| w.hwnd == h && w.pid == pid).ok_or("A window closed. Deselect it and try again.")?;
-            let s = self.screen(w.monitor).ok_or("Display unavailable.")?;
-            let a = self.space_work(w.monitor).ok_or("Display unavailable.")?;
-            let t = Tile::capture(h, w.monitor, s.m.scale).ok_or_else(|| format!("Restore {} to a resizable window or remove it from the selection.", label(&w.exe)))?;
-            ids.push(Some(t.window));
-            space.items.push(Place { exe: w.exe.clone(), display: s.m.name.clone(), bounds: relative(t.visible(), a) });
+            let (item, token) = self.capture_item(w)?;
+            ids.push(Some(token));
+            space.items.push(item);
         }
         if space.items.is_empty() && space.links.is_empty() {
             return Err("Select a window or add a destination.".into());
@@ -246,6 +250,10 @@ impl App {
     }
 
     pub fn recall_step(&mut self) {
+        if let Some(until) = self.screens.iter().filter_map(crate::overlay::Overlay::returning_until).max().filter(|t| *t > Instant::now()) {
+            self.later(Tick::Recall, until.saturating_duration_since(Instant::now()).as_millis() as u64 + 1);
+            return;
+        }
         if self.game || self.drag_window.is_some() || self.run.hands_off {
             self.cancel_recall();
             return;
@@ -273,6 +281,9 @@ impl App {
                 }
                 self.st.spaces.identities.insert(slot, ids);
                 self.st.spaces.status = format!("{} placed   ·   {} ambiguous   ·   {} missing or unavailable", placed, job.ambiguous, job.failed);
+                if job.failed + job.ambiguous > 0 && self.panel() != Some(&crate::state::What::Settings(crate::state::Page::Spaces)) {
+                    self.say(&job.space.name, &self.st.spaces.status.clone());
+                }
                 if self.st.cfg.bar.auto_tile {
                     for s in &self.screens {
                         if let Some(a) = self.space_work(s.m.id) {
@@ -370,9 +381,11 @@ pub fn fixture_recall(list: &[Win], area: Rect, tiles: &[(Tile, Rect)]) -> Vec<(
     let mut ids = vec![];
     for (t, _) in tiles {
         let w = list.iter().find(|w| w.hwnd == t.window.h).unwrap();
-        space.items.push(Place { exe: w.exe.clone(), display: String::new(), bounds: relative(t.visible(), area) });
-        ids.push(Some(t.window));
+        let item = Place { exe: w.exe.clone(), display: String::new(), bounds: relative(t.visible(), area) };
+        crate::shelf::attach(&mut space, &mut ids, item.clone(), t.window).unwrap();
+        crate::shelf::attach(&mut space, &mut ids, item, t.window).unwrap();
     }
+    assert_eq!(space.items.len(), tiles.len());
     space
         .items
         .iter()

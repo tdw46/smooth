@@ -6,6 +6,7 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| [Mission Control Spaces](MISSION-CONTROL.md#spaces) | feature/mission-spaces on the combined fork after feature/saved-spaces and feature/desktop-move | Hover a dragged preview over Spaces and drop on a layout, then try the right-click actions |
 | [Saved Spaces](REFRACT-PLAN.md#saved-spaces) | feature/saved-spaces on feature/window-states | Recall two instances, try a missing display, check Jump Lists |
 | Window states | feature/window-states on feature/window-management, with test/window-management on feature/window-states | Explicit restore to tile, caption hits, scale, motion and size limits |
 | Desktop synchronization | feature/desktop-provider on feature/mission-control, then feature/desktop-move on feature/desktop-provider | Native notifications, loss of shell service and guarded removal |
