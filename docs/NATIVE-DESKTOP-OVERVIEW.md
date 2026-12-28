@@ -4,7 +4,7 @@
 
 ## Current implementation
 
-Merged from feature/mission-control. Windows 11 build 26300.10253 passed native ID and name reads, temporary desktop creation, Unicode rename, independent readback, empty desktop removal and a check that existing desktop names, order and active ID were preserved. The compositor test uses a temporary native preview. The strip uses desktop wallpaper and window previews with per-display layouts. Remaining work includes native change notifications and wider version coverage.
+Merged from feature/mission-control. Windows 11 build 26300.10253 passed native ID and name reads, temporary desktop creation, Unicode rename, independent readback, empty desktop removal and a check that existing desktop names, order and active ID were preserved. The compositor test uses a temporary native preview. The strip uses desktop wallpaper and window previews with per-display layouts. The desktop-provider and desktop-move branches add change notifications and guarded actions. Wider version coverage remains a release check.
 
 ## Other references
 
@@ -19,11 +19,16 @@ The public [IVirtualDesktopManager](https://learn.microsoft.com/en-us/windows/wi
 
 ## Follow-up branches and release checks
 
-- [ ] **feature/desktop-provider** — Start read-only on a worker with COM initialized. Probe support on Windows 11 build 26300.10253 and supported stable builds. Enumerate by GUID, order, current desktop and native name, including unnamed defaults. Subscribe to desktop change, rename, create, delete and reorder, then reconcile with a fresh snapshot. Reconnect after Explorer restarts. Fail closed on unsupported versions or without Explorer.
-- [ ] **feature/desktop-overview** — Begin behind a settings action. Reserve a top strip for desktop previews, active accent, names and a create control. Pack windows below, preserving aspect, relative positions and monitor affinity. Animate from source bounds using the switcher spring. Use one live DWM thumbnail per visible eligible window. Show a title and app icon when minimized, cloaked, protected or unavailable. Stop work while closed. Respect reduced motion.
-- [ ] **feature/desktop-navigation** — Click a desktop to switch, click a window to activate it, use arrows and Enter for keyboard access. Escape restores focus. Offer opt-in Win+Tab only after a successful readiness check. Pass through on failure, lock, secure desktop, shutdown or when disabled. Test that Windows Task View still works after a crash.
-- [ ] **feature/desktop-rename** — F2 or double-click edits the selected name. Enter commits to Windows by ID and rereads the result. Escape cancels. Reconcile external edits while typing, show errors inline, handle deletion and never silently update a different desktop. Verify Unicode and default-name reset both ways in Task View.
-- [ ] **feature/desktop-move** — Add drag to a desktop, creation and explicit removal. Confirm focus, pinned windows, elevated apps, last-desktop behavior, remote sessions and mixed DPI. Defer mutations if the provider cannot verify the destination.
+- [x] **Desktop provider.** The worker subscribes to native desktop events and reads new snapshots by GUID. Group notifications for up to 75 ms. During service loss, clear the shortcut and reject mutations. An Explorer process change or TaskbarCreated notification reconnects the listener. Tested against native create, rename and removal on this PC. Simulated shell loss and replacement separately.
+- [x] **Overview.** Full-display spread, wallpaper picker, live previews, fallback titles and app icons, spring transitions and reduced motion shipped on feature/mission-control.
+- [x] **Navigation.** Desktop selection, window activation, arrows, Enter, Escape and opt-in Win+Tab use the native snapshot. The normal shortcut needs available desktop data.
+- [x] **Rename.** Use F2 on the current desktop or the pencil on a specific desktop. Commit by ID and check the prior name, reread after writing and cancel stale drafts. Tested Unicode, independent readback and clearing to the Windows default.
+- [x] **Move and removal.** Check source window, pinned state and destination before a move. The × action is limited to inactive desktops with no detected app windows. Confirm explicitly, recheck the fallback and destination immediately before asking Windows to remove it. The native test used only its own empty desktop.
+
+### Remaining verification
+
+- [ ] Exercise a real Explorer restart, forced exit, re-login, lock and secure desktop fallback. Check additional Windows builds, including stable releases.
+- [ ] Compare Task View and Smooth during external reorder and rename, check keyboard focus on protected and elevated apps, and verify pinned apps, mixed-DPI displays and remote sessions.
 
 ## Release gate
 

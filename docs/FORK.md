@@ -6,6 +6,9 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| [Saved Spaces](REFRACT-PLAN.md#saved-spaces) | feature/saved-spaces on feature/window-states | Recall two instances, try a missing display, check Jump Lists |
+| Window states | feature/window-states on feature/window-management, with test/window-management on feature/window-states | Explicit restore to tile, caption hits, scale, motion and size limits |
+| Desktop synchronization | feature/desktop-provider on feature/mission-control, then feature/desktop-move on feature/desktop-provider | Native notifications, loss of shell service and guarded removal |
 | [Mission Control](MISSION-CONTROL.md) | [Win+Tab overview](https://github.com/tdw46/smooth/tree/feature/mission-control) and native desktop names | Check rename, live previews, switching and the shortcut toggle |
 | [Switcher spring](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/alt-tab-spring) | Centered glass and thumbnail motion | Cycle quickly, release, repeat with reduced motion |
 | [Task close controls](https://github.com/fursonek/smooth/compare/main...tdw46:smooth:feature/task-close-controls) | × in Alt+Tab and usage lists, guarded actions and tooltips | Use disposable apps, include a stale PID and Explorer |
