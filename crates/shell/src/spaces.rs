@@ -119,7 +119,7 @@ impl App {
     }
 
     fn space_capture(&mut self) -> Result<(), String> {
-        let list = self.lister.list();
+        let list = wins::Lister::default().list();
         let m = &self.st.spaces;
         let name = self.st.draft(Field::SpaceName).trim();
         if name.is_empty() || name.chars().count() > 64 {
@@ -316,6 +316,7 @@ impl App {
         } else {
             let mut motion = self.motion;
             motion.reduced |= !self.st.cfg.bar.spring_snap;
+            let list = wins::Lister::default().list();
             let ids = self.st.spaces.identities.get(&slot).map_or(&[][..], Vec::as_slice);
             for (i, p) in items.iter().enumerate() {
                 let w = match choose(&list, &job.space, i, ids) {
@@ -333,6 +334,9 @@ impl App {
                     let s = self.screens.iter().find(|s| s.m.name == p.display)?;
                     let dest = restore(p.bounds, self.space_work(s.m.id)?)?;
                     let t = Tile::capture(w.hwnd, w.monitor, self.screen(w.monitor)?.m.scale)?;
+                    if wins::pid(util::hwnd(w.hwnd)) != w.pid {
+                        return None;
+                    }
                     Some((t, t.destination(dest)?))
                 };
                 let Some((t, to)) = place() else {
