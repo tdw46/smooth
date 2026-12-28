@@ -62,7 +62,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast | Pill::Session => 62.0,
         _ => PILL_H,
     }
 }
@@ -111,6 +111,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
+            Pill::Session => (tr("Previous session").into(), Act::Open(What::Settings(Page::Spaces))),
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
                 (
@@ -652,6 +653,33 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });
             f.gap(8.0);
+        }
+        Pill::Session => {
+            use crate::spaces::Command as C;
+            let active = st.spaces.restoring_session();
+            let title = if active { tr("Restoring session…") } else { tr("Previous session") };
+            let body = st.spaces.progress().unwrap_or_else(|| plural(st.spaces.session.previous().len() as u64, "window", "windows"));
+            f.gap(18.);
+            f.icon(g::WINDOW, 18., c.accent);
+            f.gap(11.);
+            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).ceil() + 2.;
+            f.add(w, |ui, r| {
+                ui.text(title, rect(r.x, 11., r.w, 20.), 13.5, 600, c.text);
+                ui.text(&body, rect(r.x, 31., r.w, 18.), 12.5, 400, c.dim);
+            });
+            f.gap(14.);
+            let label = if active { tr("Cancel") } else { tr("Restore") };
+            let w = f.sh.measure(label, 13., 600, None).0.ceil() + 30.;
+            f.add(w, |ui, r| {
+                ui.button(r.center(w, 32.), None, label, Kind::Primary, Act::Space(if active { C::Cancel } else { C::RestoreSession }));
+            });
+            if !active {
+                f.gap(5.);
+                f.add(30., |ui, r| {
+                    ui.icon_button(r.center(28., 28.), g::CLOSE, tr("Dismiss"), Act::Space(C::DismissSession));
+                });
+            }
+            f.gap(12.);
         }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };

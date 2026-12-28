@@ -25,12 +25,16 @@ pub enum Command {
     Remove(usize),
     Save,
     Recall,
+    RestoreSession,
+    DismissSession,
+    ForgetSession,
     Delete,
     Cancel,
 }
 
 #[derive(Default)]
 pub struct Manager {
+    pub session: crate::session::Session,
     pub index: u8,
     pub selected: Vec<(isize, u32)>,
     pub links: Vec<String>,
@@ -48,12 +52,22 @@ struct Recall {
     wait: Option<Instant>,
     failed: usize,
     ambiguous: usize,
+    unchanged: usize,
     expected: Vec<(usize, Movable, Rect)>,
     settling: Option<Instant>,
     focus: isize,
 }
 
 impl Manager {
+    pub fn progress(&self) -> Option<String> {
+        let r = self.pending.as_ref().filter(|r| r.space.slot == 0)?;
+        Some(format!("{} / {}", (r.next + 1).min(r.space.items.len()), r.space.items.len()))
+    }
+
+    pub fn restoring_session(&self) -> bool {
+        self.pending.as_ref().is_some_and(|r| r.space.slot == 0)
+    }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -157,7 +171,7 @@ impl App {
     pub fn space_action(&mut self, cmd: Command) {
         use Command::*;
         self.set_field(None);
-        self.dirty |= topic::VIEW | topic::EDIT;
+        self.dirty |= topic::VIEW | topic::EDIT | topic::PILL;
         let m = &mut self.st.spaces;
         if m.busy() {
             if matches!(cmd, Cancel) {
@@ -225,16 +239,36 @@ impl App {
             }
             Delete => m.confirm = true,
             Cancel => {}
-            Recall => {
+            DismissSession => m.session.offer = None,
+            ForgetSession => {
+                m.session.forget();
+                m.identities.remove(&0);
+                self.dirty |= topic::PILL;
+            }
+            Recall | RestoreSession => {
                 if self.run.trial || self.run.hands_off || self.game || self.drag_window.is_some() || !self.glides.is_empty() {
                     m.status = "Recall needs an active session with no window move in progress.".into();
                     return;
                 }
-                let Some(space) = self.st.cfg.spaces.iter().find(|s| s.slot == slot).cloned() else { return };
-                m.silenced = space.quiet.then_some(slot);
+                let from_session = matches!(cmd, RestoreSession);
+                let space = if from_session {
+                    let Some(space) = m.session.layout() else { return };
+                    m.session.offer = None;
+                    self.dirty |= topic::PILL;
+                    space
+                } else {
+                    let Some(space) = self.st.cfg.spaces.iter().find(|s| s.slot == slot).cloned() else { return };
+                    space
+                };
+                if !from_session {
+                    m.silenced = space.quiet.then_some(slot);
+                }
                 m.status = "Opening space…".into();
-                m.pending = Some(self::Recall { space, next: 0, wait: None, failed: 0, ambiguous: 0, expected: vec![], settling: None, focus: wins::foreground() });
+                m.pending = Some(self::Recall { space, next: 0, wait: None, failed: 0, ambiguous: 0, unchanged: 0, expected: vec![], settling: None, focus: wins::foreground() });
                 self.cancel_layout();
+                if from_session && self.panel() == Some(&crate::state::What::Overview) {
+                    self.close(false);
+                }
                 self.after(Tick::Recall, 1);
             }
         }
@@ -245,7 +279,7 @@ impl App {
             self.cancel(Tick::Recall);
             self.glides.retain(|g| !job.expected.iter().any(|(_, t, _)| t.same_app(g.window)));
             self.st.spaces.status = "Recall stopped. Already opened apps stay open.".into();
-            self.dirty |= topic::VIEW;
+            self.dirty |= topic::VIEW | topic::PILL;
         }
     }
 
@@ -264,9 +298,12 @@ impl App {
         let slot = job.space.slot;
         let items = &job.space.items;
         self.dirty |= topic::VIEW;
+        if slot == 0 {
+            self.dirty |= topic::PILL;
+        }
         let delay = if let Some(start) = job.settling {
             if self.glides.is_empty() || start.elapsed() > Duration::from_secs(3) {
-                let mut placed = 0;
+                let mut placed = job.unchanged;
                 let mut ids = vec![None; items.len()];
                 for (i, w, goal) in job.expected {
                     if w.current().is_some_and(|(_, r)| r == goal) {
@@ -281,7 +318,7 @@ impl App {
                 }
                 self.st.spaces.identities.insert(slot, ids);
                 self.st.spaces.status = format!("{} placed   ·   {} ambiguous   ·   {} missing or unavailable", placed, job.ambiguous, job.failed);
-                if job.failed + job.ambiguous > 0 && self.panel() != Some(&crate::state::What::Settings(crate::state::Page::Spaces)) {
+                if (slot == 0 || job.failed + job.ambiguous > 0) && self.panel() != Some(&crate::state::What::Settings(crate::state::Page::Spaces)) {
                     self.say(&job.space.name, &self.st.spaces.status.clone());
                 }
                 return;
@@ -292,7 +329,9 @@ impl App {
             let found = matches_exe(&list, &p.exe).next();
             let mut ready = true;
             if let Some(t) = job.wait {
-                ready = t.elapsed() > Duration::from_secs(6) || found.is_some_and(|w| Tile::candidate(w.hwnd));
+                ready = t.elapsed() > Duration::from_secs(6) || found.is_some_and(|w| Tile::candidate(w.hwnd) || (slot == 0 && Tile::maximized_size(w.hwnd).is_some()));
+            } else if slot == 0 && self.st.apps.is_empty() && now < self.st.spaces.session.inventory_until.unwrap_or(now) {
+                ready = false;
             } else if found.is_none() && count == 1 && self.screens.iter().any(|s| s.m.name == p.display) {
                 let candidates = self.st.apps.iter().filter(|a| !a.target.is_empty() && a.target.eq_ignore_ascii_case(&p.exe));
                 if let Ok(Some(app)) = unique(candidates) {
@@ -334,6 +373,15 @@ impl App {
                         continue;
                     }
                 };
+                if slot == 0
+                    && p.bounds == [0., 0., 1., 1.]
+                    && self.screen(w.monitor).is_some_and(|s| s.m.name == p.display)
+                    && Tile::maximized_size(w.hwnd).is_some()
+                    && self.space_work(w.monitor).is_some_and(|a| Tile::session_frame(w, a) == Some(a))
+                {
+                    job.unchanged += 1;
+                    continue;
+                }
                 let place = || {
                     let s = self.screens.iter().find(|s| s.m.name == p.display)?;
                     let dest = restore(p.bounds, self.space_work(s.m.id)?)?;
@@ -386,6 +434,7 @@ pub fn fixture_recall(list: &[Win], area: Rect, tiles: &[(Tile, Rect)]) -> Vec<(
         .map(|(i, p)| {
             let w = choose(list, &space, i, &ids).unwrap().unwrap();
             let t = Tile::capture(w.hwnd, w.monitor, 1.).unwrap();
+            assert_eq!(Tile::session_frame(w, area), Some(t.visible()));
             let goal = t.destination(restore(p.bounds, area).unwrap()).unwrap();
             assert_eq!(goal, tiles[i].0.original);
             (t, goal)

@@ -427,6 +427,21 @@ impl Tile {
         }
     }
 
+    pub fn session_frame(app: &Win, work: Rect) -> Option<Rect> {
+        let w = hwnd(app.hwnd);
+        if app.minimized || app.pid == std::process::id() || !Self::eligible(app.hwnd) || !on_taskbar(w, false) || pid(w) != app.pid || elevated(app.pid) {
+            return None;
+        }
+        unsafe {
+            if IsZoomed(w).as_bool() {
+                return Some(work);
+            }
+            let mut r = RECT::default();
+            DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+            (r.right > r.left && r.bottom > r.top && fullscreen(app.hwnd).is_none()).then(|| from(r))
+        }
+    }
+
     pub fn candidate(h: isize) -> bool {
         Self::eligible(h) && !unsafe { IsZoomed(hwnd(h)).as_bool() }
     }

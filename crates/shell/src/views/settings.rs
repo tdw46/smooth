@@ -572,6 +572,27 @@ fn spaces(l: &mut List) {
     use crate::spaces::{label, Command as C};
     let st = l.ui.st;
     let m = &st.spaces;
+    let enabled = st.cfg.general.resume_session;
+    l.toggle(tr("Resume previous session"), tr("Save up to nine windows locally and ask at sign-in"), enabled, |c| c.general.resume_session ^= true);
+    if let Some(issue) = m.session.issue {
+        l.note(tr(issue));
+    }
+    if enabled {
+        let sub = plural(m.session.count() as u64, "window", "windows");
+        l.note(&format!("{} · {}\n{}", tr("Current session"), sub, tr("Only app paths, displays and positions are saved. No tabs or unsaved work. Turning this off clears both sessions.")));
+        if !m.session.previous().is_empty() {
+            let names = m.session.names();
+            if let Some(mut r) = l.row(tr("Previous session"), &names, 200.) {
+                if m.busy() {
+                    l.ui.button(r.cut_right(104.).center(98., 32.), None, tr("Cancel"), Kind::Normal, Act::Space(C::Cancel));
+                } else {
+                    l.ui.button(r.cut_right(104.).center(98., 32.), None, tr("Restore"), Kind::Primary, Act::Space(C::RestoreSession));
+                    l.ui.button(r.cut_right(96.).center(90., 32.), None, tr("Forget"), Kind::Quiet, Act::Space(C::ForgetSession));
+                }
+            }
+        }
+        l.section(tr("Saved Spaces"));
+    }
     let saved = |slot| st.cfg.spaces.iter().find(|s| s.slot == slot);
     let slot = m.slot();
     let a = l.a.cut_top(50.);

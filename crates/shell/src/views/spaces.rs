@@ -277,7 +277,9 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     };
     let status = !shelf.status.is_empty() || st.spaces.silenced.is_some();
     let h = (ui.ctx.h * 0.126).clamp(96., 122.) + if status { 22. } else { 0. };
-    let w = width.min(ideal);
+    let session = shelf.mode == Mode::Browse && !st.spaces.session.previous().is_empty();
+    let h = h + if session { 56. } else { 0. };
+    let w = width.min(if session { ideal.max(404.) } else { ideal });
     let full = rect(area.cx() - w / 2., area.y, w, h);
     let shown = (h * shelf.amount).max(0.);
     area.cut_top((h + 10.) * shelf.amount);
@@ -286,6 +288,21 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     glass(ui, full, 23., false);
     ui.spot(full, "Spaces", 23., Act::None).glow = None;
     let mut row = full.inset(7., 10.);
+    if session {
+        use crate::spaces::Command as C;
+        let mut band = row.cut_top(56.).inset(5., 0.);
+        band.cut_bottom(6.);
+        ui.p.fill(band, 14., c.accent.alpha(0.13));
+        band = band.inset(9., 0.);
+        ui.p.icon(g::WINDOW, band.cut_left(28.), 18., c.accent);
+        band.cut_left(6.);
+        let (label, command) = if st.spaces.busy() { (tr("Cancel"), C::Cancel) } else { (tr("Restore"), C::RestoreSession) };
+        let button = band.cut_right(98.).center(96., 32.);
+        ui.button(button, None, label, Kind::Primary, Act::Space(command));
+        band.cut_right(8.);
+        ui.text(tr("Previous session"), rect(band.x, band.y + 5., band.w, 20.), 13., 600, c.text);
+        ui.text(&st.spaces.session.names(), rect(band.x, band.y + 25., band.w, 18.), 12., 400, c.dim);
+    }
     if status {
         let mut status = row.cut_bottom(22.);
         if st.spaces.silenced.is_some() {

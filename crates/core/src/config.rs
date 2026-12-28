@@ -174,6 +174,7 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub mission_control: bool,
+    pub resume_session: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -342,6 +343,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             mission_control: false,
+            resume_session: false,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,

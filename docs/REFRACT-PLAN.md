@@ -80,15 +80,28 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 
 - [x] [Mission Control and native desktop synchronization](NATIVE-DESKTOP-OVERVIEW.md) — native change events, rename conflict checks and reconnect logic. See its separate release checks.
 - [x] [Saved Spaces](#saved-spaces) — nine named slots with explicit destinations, local storage and spring recall.
-- [ ] **Next milestone** — Resume previous session, opt-in only.
+- [x] [Resume previous session](#resume-previous-session) — opt-in local snapshots and explicit restore.
+- [ ] **Next milestone** — Reversible app motion. Extend dock minimize and restore to support interruption, launch and safe close feedback.
 
 ### Saved Spaces
 
-Press **Win+Tab** and open **Spaces** below the desktop thumbnails. The [Mission Control controls](MISSION-CONTROL.md#spaces) include capture, recall, management and drag assignment. For specific slots, folders and links, right-click the bar and choose **Saved Spaces**, or open **Settings → Saved Spaces**. Pick an empty number, name the layout, select up to nine restored, resizable windows and choose the primary window. Optional destinations accept existing local folders or HTTP(S) links. Add each one before saving. Switching numbers clears the unsaved draft. A dot marks each occupied slot. Open a saved number to recall it, or choose Delete twice to free the number. Windows Jump List shortcuts stay unchanged.
+Press **Win+Tab** and open **Spaces** above the desktop thumbnails. The [Mission Control controls](MISSION-CONTROL.md#spaces) include capture, recall, management and drag assignment. For specific slots, folders and links, right-click the bar and choose **Saved Spaces**, or open **Settings → Saved Spaces**. Pick an empty number, name the layout, select up to nine restored, resizable windows and choose the primary window. Optional destinations accept existing local folders or HTTP(S) links. Add each one before saving. Switching numbers clears the unsaved draft. A dot marks each occupied slot. Open a saved number to recall it, or choose Delete twice to free the number. Windows Jump List shortcuts stay unchanged.
 
 The diagram shows relative placement on each display. A recall targets the current Windows desktop. Smooth remembers process identity in memory, reuses the same live windows and uses a unique matching executable after a restart. A missing app requires a unique installed shortcut. Launches are sequential with a six-second window discovery limit per app. Two browser windows are safe to reuse while their identities survive. If a match becomes ambiguous, Smooth reports it and leaves the windows alone. Unavailable monitors and incompatible window sizes also count as skipped. Explicit links and folders use the configured Windows handler and have no guaranteed window position.
 
 Slots live in local settings. The saved fields include executable paths, display names, geometry and any destinations you enter in plain text. Do not enter secrets. Smooth never scrapes page addresses, document titles or launch arguments. Quiet mode pauses Smooth notifications until Resume, the next non-quiet recall or app exit. Cancel stops pending recall work and leaves already opened apps running. Layout selection stays paused during recall.
+
+### Resume previous session
+
+Enable **Settings → Saved Spaces → Resume previous session**. It starts off. Smooth keeps up to nine eligible, non-minimized app windows on the active Windows desktop. A three-second pause after window changes lets placement settle. A minute check catches missed events. Smooth stops sampling during Windows shutdown, so a last-second change might miss the snapshot.
+
+At the next Windows sign-in, the bar offers **Restore** for 45 seconds. Nothing opens without a click. Dismiss with **×** or let the offer expire. **Win+Tab → Spaces → Previous session** and **Settings → Saved Spaces** retain manual restore. **Cancel** stops pending launches. **Forget** removes the previous layout. Switching the feature off clears both layouts and leaves all named slots intact.
+
+The local file `previous-session.json` holds the sign-in time plus current and previous sets of executable paths, display identifiers and relative bounds. Smooth reads the [Windows logon time](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfow) so a shell restart in the same sign-in keeps both layouts. App paths may include a user name. The file contains no titles, document names from windows, command lines or URLs. Browser tabs and unsaved work depend on the app.
+
+Recall uses the Saved Spaces coordinator. It reuses unambiguous windows, tries unique installed shortcuts sequentially and waits up to six seconds for each newly launched window. A maximized layout uses the work area. Incompatible windows, ambiguous matches and missing displays can yield partial results. Review the counts in Saved Spaces. No virtual desktops are created or switched.
+
+**Verification** · Feature commit `a2711e7` on `feature/session-resume` builds on evaluation main `dd540b0`. The workspace suite, formatting, strict Clippy, a real Windows sign-in time read and the native two-window geometry fixture passed. Isolated snapshots simulated sign-in changes, dismissal, same-session restart, invalid data, forgetting and cleanup. A full sign-out and real application relaunch remain untested. Render the demo with `--render pill-session prompt.png`, `--render settings-spaces settings.png session` or `--render mission overview.png spaces=open session`. Screenshots are delivered in chat. The evaluation install retains the prior executable as `smooth-before-B871C87A62C3.exe`. Disable the feature before rolling back to clear its data.
 
 ### Review order
 
