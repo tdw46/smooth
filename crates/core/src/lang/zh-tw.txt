@@ -594,6 +594,7 @@ Display {} = 顯示器 {}
 Desk = 桌面
 Centre and rails = 中央與兩側
 Rows = 列
+Alt-drag to any edge to choose a layout = 按住 Alt 拖曳至任一邊緣以選擇配置
 Hold Alt while dragging a title bar = 按住 Alt 拖曳標題列
 Drag a shared edge to resize adjoining windows = 拖曳共用邊界以調整相鄰視窗大小
 No resizable windows on this display = 此顯示器上沒有可調整大小的視窗

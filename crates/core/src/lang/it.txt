@@ -591,6 +591,7 @@ Display {} = Schermo {}
 Desk = Scrivania
 Centre and rails = Centro e lati
 Rows = Righe
+Alt-drag to any edge to choose a layout = Alt + trascina su un bordo per scegliere il layout
 Hold Alt while dragging a title bar = Trascina la barra del titolo tenendo premuto Alt
 Drag a shared edge to resize adjoining windows = Trascina il bordo comune per regolare le finestre
 No resizable windows on this display = Nessuna finestra ridimensionabile su questo schermo

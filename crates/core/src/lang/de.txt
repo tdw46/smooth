@@ -592,6 +592,7 @@ Display {} = Anzeige {}
 Desk = Tisch
 Centre and rails = Mitte & Seiten
 Rows = Reihen
+Alt-drag to any edge to choose a layout = Mit Alt an einen Rand ziehen und Layout wählen
 Hold Alt while dragging a title bar = Mit Alt an der Titelleiste ziehen
 Drag a shared edge to resize adjoining windows = Gemeinsame Kante ziehen, um Fenster anzupassen
 No resizable windows on this display = Keine anpassbaren Fenster auf dieser Anzeige

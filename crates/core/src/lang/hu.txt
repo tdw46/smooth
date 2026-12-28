@@ -592,6 +592,7 @@ Display {} = {}. kijelző
 Desk = Asztal
 Centre and rails = Közép és szélek
 Rows = Sorok
+Alt-drag to any edge to choose a layout = Alt + húzás a szélre az elrendezéshez
 Hold Alt while dragging a title bar = Húzza a címsort az Alt lenyomásával
 Drag a shared edge to resize adjoining windows = Húzza a közös szélt az ablakok méretezéséhez
 No resizable windows on this display = Nincs átméretezhető ablak ezen a kijelzőn

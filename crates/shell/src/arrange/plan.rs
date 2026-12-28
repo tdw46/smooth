@@ -165,6 +165,9 @@ fn hot_zones_and_panes_preserve_gaps_and_minima() {
             let x = work.x + (i as f32 + 0.5) * work.w / 3.;
             assert_eq!(super::layout_zone(work, (x, work.y + 11.), 10., None), Some(kind));
             assert_eq!(super::layout_zone(work, (x, work.bottom() - 11.), 10., None), Some(kind));
+            let y = work.y + (i as f32 + 0.5) * work.h / 3.;
+            assert_eq!(super::layout_zone(work, (work.x + 11., y), 10., None), Some(kind));
+            assert_eq!(super::layout_zone(work, (work.right() - 11., y), 10., None), Some(kind));
             assert_eq!(super::layout_zone(work, (x, work.cy()), 10., Some(kind)), None);
             for n in 3..=12 {
                 let slots = drag_slots(kind, work, 10., n);
@@ -184,6 +187,22 @@ fn hot_zones_and_panes_preserve_gaps_and_minima() {
             }
         }
     }
+}
+
+#[test]
+fn rounded_zone_boundaries_use_the_nearest_edge_and_hold_through_small_jitter() {
+    let work = smooth_core::rect(0., 0., 3000., 1200.);
+    let pick = |x, y, last| super::layout_zone(work, (x, y), 8., last);
+    assert_eq!(pick(2980., 8., None), Some(Tiling::Rows));
+    assert_eq!(pick(2992., 20., None), Some(Tiling::Desk));
+    assert_eq!(pick(1001., 8., Some(Tiling::Desk)), Some(Tiling::Desk));
+    assert_eq!(pick(1040., 8., Some(Tiling::Desk)), Some(Tiling::Rails));
+    assert_eq!(pick(1250., 61., None), None);
+    let mut plan = menu::Guide::begin(&[(work, (1380., 600.)), (work, (1170., 400.))], Tiling::Rows.slots(work, 8., 2), work, 8., (10., 600.)).unwrap();
+    assert_eq!(plan.slots[0].w, 1380.);
+    plan.follow((1600., 600.));
+    assert_eq!(plan.order, [1, 0]);
+    assert_eq!(plan.slots[0].w, 1170.);
 }
 
 #[test]

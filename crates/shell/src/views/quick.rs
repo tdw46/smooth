@@ -128,7 +128,7 @@ fn layouts(ui: &mut Ui, mut a: Rect, target: isize) {
         ui.center(label, caption.offset(0., -3.), 12., if on { 600 } else { 500 }, if on { c.text } else { c.dim });
     }
     a.cut_top(12.);
-    ui.center(tr("Alt-drag to the top or bottom to pick a layout"), a.cut_top(22.), 12.5, 500, c.text);
+    ui.center(tr("Alt-drag to any edge to choose a layout"), a.cut_top(22.), 12.5, 500, c.text);
     ui.center(tr("Drag a shared edge to resize adjoining windows"), a.cut_top(20.), 12., 400, c.dim);
 }
 

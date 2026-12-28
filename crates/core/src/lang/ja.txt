@@ -594,6 +594,7 @@ Display {} = 画面 {}
 Desk = デスク
 Centre and rails = 中央と両側
 Rows = 行
+Alt-drag to any edge to choose a layout = Alt を押しながら画面端にドラッグして配置を選択
 Hold Alt while dragging a title bar = Alt キーを押しながらタイトルバーをドラッグ
 Drag a shared edge to resize adjoining windows = 共有の境界をドラッグしてウィンドウのサイズを変更
 No resizable windows on this display = この画面にサイズ変更可能なウィンドウはありません

@@ -594,6 +594,7 @@ Display {} = Pantalla {}
 Desk = Escritorio
 Centre and rails = Centro y lados
 Rows = Filas
+Alt-drag to any edge to choose a layout = Alt + arrastrar a un borde para elegir diseño
 Hold Alt while dragging a title bar = Arrastra la barra de título con Alt
 Drag a shared edge to resize adjoining windows = Arrastra el borde común para ajustar las ventanas
 No resizable windows on this display = No hay ventanas ajustables en esta pantalla

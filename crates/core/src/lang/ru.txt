@@ -591,6 +591,7 @@ Display {} = Экран {}
 Desk = Стол
 Centre and rails = Центр и края
 Rows = Ряды
+Alt-drag to any edge to choose a layout = Alt + перетаскивание к краю для выбора раскладки
 Hold Alt while dragging a title bar = Перетащите заголовок, удерживая Alt
 Drag a shared edge to resize adjoining windows = Потяните общую границу для изменения размеров
 No resizable windows on this display = Нет окон с изменяемым размером на этом экране
