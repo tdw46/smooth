@@ -243,6 +243,8 @@ fn edit(ui: &mut Ui, mut row: Rect, mode: Mode) {
     }
 }
 
+pub const HEADER: f32 = 43.;
+
 pub fn draw(ui: &mut Ui, area: &mut Rect) {
     let st = ui.st;
     let c = ui.c;
@@ -257,7 +259,7 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     let toggle = ui.spot(chip, label, 16., Act::Shelf(A::Toggle));
     toggle.glow = None;
     toggle.role = Role::Toggle(shelf.expanded);
-    area.cut_top(8.);
+    area.cut_top(HEADER - head.h);
     if shelf.amount <= 0.001 {
         return;
     }
@@ -279,7 +281,7 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     let w = width.min(ideal);
     let full = rect(area.cx() - w / 2., area.y, w, h);
     let shown = (h * shelf.amount).max(0.);
-    area.cut_top((h + 12.) * shelf.hold.unwrap_or(shelf.amount));
+    area.cut_top((h + 12.) * shelf.amount);
     let start = ui.out.spots.len();
     ui.p.clip(rect(full.x - 10., full.y - 9., w + 20., shown + 9. + if shelf.amount >= 1. { 10. } else { 0. }));
     glass(ui, full, 23., false);

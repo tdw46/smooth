@@ -1688,6 +1688,12 @@ mod tests {
         assert!(overlay.lift.is_none());
         assert_eq!(overlay.wanted_pictures(), before);
         let chip = control(&overlay, A::Toggle).unwrap();
+        let desktop = |o: &Overlay| o.sheet.as_ref().unwrap().page.out.spots.iter().find(|s| matches!(s.act, Act::Desktop(1))).unwrap().r;
+        let row = desktop(&overlay);
+        assert!(chip.bottom() <= row.y);
+        let name = overlay.sheet.as_ref().unwrap().page.out.spots.iter().find(|s| matches!(s.act, Act::NameDesktop(1))).unwrap().r;
+        let (slot, place) = overlay.hit(&st, name.cx(), name.cy()).unwrap();
+        assert!(matches!(overlay.spot(slot, place.unwrap()).unwrap().0.act, Act::NameDesktop(1)));
         assert!(control(&overlay, A::New).is_none());
         let hit = |o: &Overlay, st: &State, r: Rect| {
             let (slot, place) = o.hit(st, r.cx(), r.cy())?;
@@ -1706,6 +1712,7 @@ mod tests {
         st.cfg.spaces.push(smooth_core::config::Space { slot: 4, name: "Review".into(), ..Default::default() });
         overlay.refresh(&st, motion, &shown, crate::views::topic::VIEW).unwrap();
         assert_eq!(control(&overlay, A::Toggle), Some(chip));
+        assert!(desktop(&overlay).y > row.y);
         assert!(!st.shelf.drag_over(None, motion, now));
         assert!(!st.shelf.advance(now + Duration::from_secs(2)));
         assert!(st.shelf.expanded);
