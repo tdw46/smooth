@@ -253,6 +253,20 @@ impl Thumbs {
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
         self.present(list, radius, None);
     }
+    pub fn fade_dock(&self, seconds: f32) -> Result<()> {
+        let (Some(tree), [pic]) = (&self.tree, self.shown.as_slice()) else { return Ok(()) };
+        let Some(page) = &pic.page else { return Ok(()) };
+        unsafe {
+            let opacity = tree.dev.CreateAnimation()?;
+            opacity.AddCubic(0., 1., 0., -3. / seconds.powi(2), 2. / seconds.powi(3))?;
+            opacity.End(seconds as f64, 0.)?;
+            let effect = tree.dev.CreateEffectGroup()?;
+            effect.SetOpacity(&opacity)?;
+            page.SetEffect(&effect)?;
+            tree.dev.Commit()
+        }
+    }
+
     pub fn dock(&mut self, source: isize, window: Rect, icon: Rect, spring: smooth_motion::Spring, restore: bool) -> bool {
         self.clear();
         let list = [(source, window)];

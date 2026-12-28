@@ -663,11 +663,23 @@ impl Restored {
     }
 }
 
+struct DockFrame {
+    h: isize,
+    owner: (u32, u64),
+    outer: Rect,
+    visible: Rect,
+}
+
+thread_local! {
+    static DOCK_FRAMES: RefCell<Vec<DockFrame>> = const { RefCell::new(Vec::new()) };
+}
+
 pub struct DockWindow {
     pub h: isize,
     pub frame: Rect,
     owner: (u32, u64),
     front: isize,
+    maximized: bool,
     suppressed: bool,
 }
 
@@ -686,12 +698,14 @@ impl DockWindow {
             }
             let owner = identity(w)?;
             let mut r = RECT::default();
+            let mut maximized = false;
             let frame = if restore {
                 let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
                 GetWindowPlacement(w, &mut p).ok()?;
                 let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
                 GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut info).ok().ok()?;
-                if p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+                maximized = p.flags.contains(WPF_RESTORETOMAXIMIZED);
+                if maximized {
                     from(info.rcWork)
                 } else {
                     from(p.rcNormalPosition).offset((info.rcWork.left - info.rcMonitor.left) as f32, (info.rcWork.top - info.rcMonitor.top) as f32)
@@ -700,7 +714,19 @@ impl DockWindow {
                 DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
                 from(r)
             };
-            (frame.w > 0. && frame.h > 0.).then_some(Self { h, frame, owner, front: foreground(), suppressed: false })
+            let frame = DOCK_FRAMES.with_borrow_mut(|frames| {
+                if restore {
+                    frames.iter().find(|f| f.h == h && f.owner == owner && f.outer == frame).map_or(frame, |f| f.visible)
+                } else {
+                    frames.retain(|f| f.h != h);
+                    frames.truncate(63);
+                    if GetWindowRect(w, &mut r).is_ok() {
+                        frames.insert(0, DockFrame { h, owner, outer: from(r), visible: frame });
+                    }
+                    frame
+                }
+            });
+            (frame.w > 0. && frame.h > 0.).then_some(Self { h, frame, owner, front: foreground(), maximized, suppressed: false })
         }
     }
 
@@ -721,11 +747,16 @@ impl DockWindow {
         }
     }
 
-    pub fn pending(&mut self, restoring: bool) -> bool {
-        if self.suppressed && unsafe { IsIconic(hwnd(self.h)) }.as_bool() != restoring {
-            self.resume();
+    pub fn restored_frame(&self) -> Option<Rect> {
+        let w = hwnd(self.h);
+        unsafe {
+            if identity(w)? != self.owner || IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() || cloaked(w) {
+                return None;
+            }
+            let mut r = RECT::default();
+            DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+            (r.right > r.left && r.bottom > r.top).then(|| from(r))
         }
-        self.suppressed
     }
 
     pub fn restore(&mut self) -> bool {
@@ -734,7 +765,16 @@ impl DockWindow {
             return false;
         }
         self.suppress();
-        activate(self.h);
+        if self.maximized {
+            unsafe {
+                if !ShowWindowAsync(w, SW_SHOWMAXIMIZED).as_bool() {
+                    let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0));
+                }
+                let _ = SetForegroundWindow(w);
+            }
+        } else {
+            activate(self.h);
+        }
         true
     }
 }
