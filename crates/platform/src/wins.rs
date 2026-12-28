@@ -357,6 +357,16 @@ fn reserved_work(m: &crate::util::Monitor, mut work: RECT, top: bool, band: i32)
 }
 
 #[test]
+fn unequal_minimums_reject_only_the_undersized_destination() {
+    let t = Tile { window: Movable { h: 0, owner: (0, 0), monitor: 0 }, original: rect(-8., 0., 616., 409.), frame: rect(8., 0., 16., 9.), minimum: (600., 400.) };
+    let small = Tile { minimum: (250., 180.), ..t };
+    let left = rect(-900., 40., 600., 400.);
+    let right = rect(-292., 40., 292., 400.);
+    assert!(t.destination(left).is_some() && t.destination(right).is_none());
+    assert!(small.destination(right).is_some());
+    assert_eq!(t.destination(t.visible()), Some(t.original));
+}
+#[test]
 fn reserve_bar_once_across_display_scales() {
     for scale in [1.0, 1.25, 1.5, 1.75, 2.] {
         let m = crate::util::Monitor { id: 1, name: String::new(), x: -1351, y: -199, w: 1351, h: 2401, scale, primary: false };
