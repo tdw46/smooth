@@ -333,6 +333,10 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        self.cancel(Tick::ShelfHover);
+        if !self.st.shelf.expanded && matches!(spot.as_ref().map(|s| &s.act), Some(Act::Shelf(crate::shelf::Action::Toggle))) {
+            self.after(Tick::ShelfHover, 170);
+        }
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
@@ -344,6 +348,15 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+    }
+
+    pub fn reveal_spaces(&mut self) {
+        if self.panel() == Some(&What::Overview) && matches!(self.grab, Grab::None) && !self.st.shelf.expanded && self.st.mission.editing.is_none() && self.shown.menu.is_none() {
+            let (x, y) = util::cursor();
+            if let Some(Act::Shelf(action @ crate::shelf::Action::Toggle)) = self.overview_hit(x, y) {
+                self.shelf_hover(Some(action));
+            }
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
