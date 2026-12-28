@@ -44,6 +44,7 @@ pub struct Model {
     pub frost: HashMap<(u128, isize), Rc<Bitmap>>,
     pub flight: Option<Transfer>,
     pub pending: isize,
+    dropping: Option<(isize, u32, u128)>,
     pub removing: Option<u128>,
     pub editing: Option<(u128, String)>,
     pub offset: usize,
@@ -464,6 +465,7 @@ impl App {
         self.visit_desktop(id, direct);
     }
     pub fn visit_desktop(&mut self, to: u128, direct: bool) {
+        self.finish_desktop_drop();
         let m = &mut self.st.mission;
         if m.flight.is_some() {
             return;
@@ -497,7 +499,30 @@ impl App {
             self.move_desktop(delta);
         }
     }
+    pub fn drop_on_desktop(&mut self, h: isize, pid: u32, id: u128, monitor: isize) {
+        self.finish_desktop_drop();
+        let tile = self.screen(monitor).and_then(|s| s.drop_tile(&self.st, id, h));
+        if let Some((r, spring)) = tile.zip(self.motion.overview()) {
+            let mut animated = false;
+            for screen in &mut self.screens {
+                animated |= screen.sent_preview(r, spring);
+            }
+            if animated {
+                self.st.mission.dropping = Some((h, pid, id));
+                self.later(Tick::DesktopDrop, (spring.settle(0.025) * 1000.).ceil() as u64);
+                return;
+            }
+        }
+        self.request_desktop(Request::Move(h, pid, id));
+    }
+    pub fn finish_desktop_drop(&mut self) {
+        self.cancel(Tick::DesktopDrop);
+        if let Some((h, pid, id)) = self.st.mission.dropping.take() {
+            self.request_desktop(Request::Move(h, pid, id));
+        }
+    }
     pub fn leave_overview(&mut self) {
+        self.finish_desktop_drop();
         self.reset_shelf();
         self.cancel(Tick::DesktopFlight);
         if self.screens.iter().any(|s| s.overview_only) {

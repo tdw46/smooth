@@ -52,6 +52,7 @@ pub struct Shelf {
     pub glass: crate::views::spaces::Cache,
     spring: Option<Animated>,
     clock: Option<std::sync::mpsc::SyncSender<()>>,
+    zoom: Option<Animated>,
 }
 
 impl Shelf {
@@ -106,7 +107,6 @@ impl Shelf {
                 self.hold = None;
             }
             self.spring = None;
-            self.clock = None;
             false
         } else {
             self.amount = s.value(now).clamp(0., 1.06);
@@ -144,13 +144,49 @@ impl App {
         }
     }
 
+    fn next_frame(&mut self) {
+        if self.st.shelf.moving() || self.st.shelf.zoom.is_some() {
+            if !self.waiting(Tick::Shelf) {
+                let paced = self.st.shelf.request_frame(&self.link);
+                self.after(Tick::Shelf, if paced { 40 } else { 8 });
+            }
+        } else {
+            self.st.shelf.clock = None;
+        }
+    }
+
+    pub fn follow_preview(&mut self, mut c: crate::overlay::Cargo) {
+        let now = Instant::now();
+        let tile = self.screen(smooth_platform::util::monitor_at(c.at.0, c.at.1)).and_then(|s| s.desktop_tile(None));
+        let target = tile.map_or(1., |r| c.target_zoom(r));
+        let zoom = self.st.shelf.zoom.get_or_insert_with(|| Animated::new(c.zoom));
+        if zoom.target() != target {
+            zoom.go(now, target, self.motion.follow());
+        }
+        c.zoom = zoom.value(now).clamp(0.01, 1.);
+        if zoom.settled(now) {
+            self.st.shelf.zoom = None;
+        }
+        for screen in &mut self.screens {
+            let _ = screen.drag_preview(&self.st, c);
+        }
+        self.shown.cargo = Some(c);
+        self.next_frame();
+    }
+
     pub fn shelf_frame(&mut self) {
         self.cancel(Tick::Shelf);
-        if self.st.shelf.advance(Instant::now()) {
-            let paced = self.st.shelf.request_frame(&self.link);
-            self.after(Tick::Shelf, if paced { 40 } else { 8 });
+        let redraw = self.st.shelf.moving();
+        self.st.shelf.advance(Instant::now());
+        if redraw {
+            self.dirty |= topic::SHELF;
         }
-        self.dirty |= topic::SHELF;
+        if let Some(c) = self.shown.cargo.filter(|_| self.panel() == Some(&What::Overview)) {
+            self.follow_preview(c);
+        } else {
+            self.st.shelf.zoom = None;
+            self.next_frame();
+        }
     }
 
     pub fn shelf_hover(&mut self, over: Option<Action>) {

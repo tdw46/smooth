@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     DesktopFlight,
+    DesktopDrop,
     RetireOverview,
     Second,
     Stats,
@@ -639,6 +640,7 @@ impl App {
             }
             Tick::Paste => self.go_on_pasting(),
             Tick::DesktopFlight => self.fly_desktop(),
+            Tick::DesktopDrop => self.finish_desktop_drop(),
             Tick::RetireOverview => {
                 if self.drag_window.is_some() || self.pulling.is_some() || self.shown.cargo.is_some() {
                     self.later(Tick::RetireOverview, 500);
@@ -1123,7 +1125,7 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::ShelfFrame => {
-                if self.st.shelf.moving() {
+                if self.waiting(Tick::Shelf) {
                     self.shelf_frame();
                 }
             }

@@ -510,15 +510,16 @@ impl Thumbs {
         }
     }
 
-    pub fn carry(&mut self, key: (isize, Rect), delta: (f32, f32), spring: Option<smooth_motion::Spring>) -> Result<bool> {
+    pub fn carry(&mut self, key: (isize, Rect), from: Rect, landing: Option<(Rect, smooth_motion::Spring)>) -> Result<bool> {
         let Some(p) = self.shown.iter_mut().rfind(|p| (p.source, p.at) == key) else { return Ok(false) };
+        let zoom = from.w / p.at.w.max(1.);
+        let q = from.center(p.fills.w * zoom, p.fills.h * zoom);
         let Some((t, page)) = self.tree.as_ref().zip(p.page.as_ref()) else {
             let saved = p.fills;
-            if spring.is_none() {
-                p.fills = saved.offset(delta.0, delta.1);
-            }
+            p.fills = landing.map_or(q, |(target, _)| fit(target, p.natural).1);
             p.put();
             p.fills = saved;
+            p.lifted = true;
             return Ok(true);
         };
         unsafe {
@@ -527,12 +528,24 @@ impl Thumbs {
                 t.host.AddVisual(page, false, None)?;
                 p.lifted = true;
             }
-            if let Some(s) = spring {
-                page.SetOffsetX(&spring_curve(t, delta.0, 0., s)?)?;
-                page.SetOffsetY(&spring_curve(t, delta.1, 0., s)?)?;
+            if let Some((target, s)) = landing {
+                let (k, end) = fit(target, p.natural);
+                let matrix = t.dev.CreateMatrixTransform()?;
+                let scale = spring_curve(t, p.k * zoom, k, s)?;
+                matrix.SetMatrixElement(0, 0, &scale)?;
+                matrix.SetMatrixElement(1, 1, &scale)?;
+                matrix.SetMatrixElement(2, 0, &spring_curve(t, q.x, end.x, s)?)?;
+                matrix.SetMatrixElement(2, 1, &spring_curve(t, q.y, end.y, s)?)?;
+                page.SetTransform(&matrix)?;
+                if target != p.at {
+                    if let Some((_, label)) = &p.label {
+                        let effect = t.dev.CreateEffectGroup()?;
+                        effect.SetOpacity(&spring_curve(t, 1., 0., s)?)?;
+                        label.SetEffect(&effect)?;
+                    }
+                }
             } else {
-                page.SetOffsetX2(delta.0)?;
-                page.SetOffsetY2(delta.1)?;
+                page.SetTransform2(&Matrix3x2 { M11: p.k * zoom, M22: p.k * zoom, M31: q.x, M32: q.y, ..Default::default() })?;
             }
             t.dev.Commit()?;
         }
@@ -542,14 +555,12 @@ impl Thumbs {
     pub fn lower(&mut self) {
         for p in self.shown.iter_mut().filter(|p| p.lifted) {
             p.lifted = false;
-            if let Some(page) = &p.page {
+            if let Some((_, label)) = &p.label {
                 unsafe {
-                    let _ = page.SetOffsetX2(0.);
-                    let _ = page.SetOffsetY2(0.);
+                    let _ = label.SetEffect(None::<&IDCompositionEffect>);
                 }
-            } else {
-                p.put();
             }
+            p.put();
         }
         if let Some(t) = &self.tree {
             for p in &self.shown {

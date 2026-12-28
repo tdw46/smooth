@@ -45,8 +45,25 @@ pub struct Cargo {
     pub grip: (f32, f32),
     /// The part of the desktop where letting go puts it back.
     pub home: Rect,
+    pub zoom: f32,
     /// Where it goes when it is let go now, if anywhere.
     pub to: Option<Landing>,
+}
+
+impl Cargo {
+    pub fn target_zoom(self, desktop: Rect) -> f32 {
+        let fit = (desktop.w / self.home.w.max(1.)).min(desktop.h / self.home.h.max(1.));
+        let target = (0.88 * fit).min(1.);
+        let distance = (self.grip.1 - desktop.cy()).max(1.);
+        let progress = ((self.grip.1 - self.at.1 as f32) / distance).clamp(0., 1.);
+        1. + progress * (target - 1.)
+    }
+
+    pub fn bounds(self) -> Rect {
+        let x = self.at.0 as f32 - (self.grip.0 - self.home.x) * self.zoom;
+        let y = self.at.1 as f32 - (self.grip.1 - self.home.y) * self.zoom;
+        rect(x, y, self.home.w * self.zoom, self.home.h * self.zoom)
+    }
 }
 
 /// Which island a panel grows out of, if it does.
@@ -850,7 +867,27 @@ impl Overlay {
         let sheet = self.sheet.as_ref()?;
         let (_, r, _) = sheet.page.out.previews.iter().find(|p| p.0 == h)?;
         let home = px(r.offset(sheet.rect.x, sheet.rect.y), self.scale).offset(self.m.x as f32, self.m.y as f32);
-        Some(Cargo { win: h, at: (0, 0), grip: ((press.0 * self.scale).round() + self.m.x as f32, (press.1 * self.scale).round() + self.m.y as f32), home, to: None })
+        Some(Cargo { zoom: 1., win: h, at: (0, 0), grip: ((press.0 * self.scale).round() + self.m.x as f32, (press.1 * self.scale).round() + self.m.y as f32), home, to: None })
+    }
+
+    pub fn desktop_tile(&self, id: Option<u128>) -> Option<Rect> {
+        let sheet = self.sheet.as_ref()?;
+        let spot = sheet.page.out.spots.iter().find(|s| matches!(s.act,Act::Desktop(d) if id.is_none_or(|v|v==d)))?;
+        Some(px(spot.r.offset(sheet.rect.x, sheet.rect.y), self.scale).offset(self.m.x as f32, self.m.y as f32))
+    }
+    pub fn drop_tile(&self, st: &State, id: u128, h: isize) -> Option<Rect> {
+        let data = &st.mission.data;
+        let sheet = self.sheet.as_ref()?;
+        let mut area = sheet.page.out.spots.iter().find(|s| matches!(s.act,Act::Desktop(d) if d==id))?.r;
+        if !st.shelf.expanded {
+            area.y = views::spaces::HEADER;
+        }
+        let frame = data.frames.iter().find(|f| f.0 == h)?.1;
+        let tile = views::mission::miniature(&data.frames, area)(frame);
+        Some(px(tile.offset(sheet.rect.x, sheet.rect.y), self.scale).offset(self.m.x as f32, self.m.y as f32))
+    }
+    fn local_bounds(&self, c: Cargo) -> Rect {
+        c.bounds().offset(-(self.m.x as f32), -(self.m.y as f32))
     }
 
     fn local_preview(&self, c: Cargo) -> (isize, Rect) {
@@ -877,8 +914,7 @@ impl Overlay {
             self.finish_preview();
         }
         let key = self.local_preview(c);
-        let delta = (c.at.0 as f32 - c.grip.0, c.at.1 as f32 - c.grip.1);
-        let r = key.1.offset(delta.0, delta.1);
+        let r = self.local_bounds(c);
         let local = self.sheet.as_ref().is_some_and(|s| s.page.out.previews.iter().any(|p| p.0 == c.win));
         if !local {
             if r.right() <= 0. || r.bottom() <= 0. || r.x >= self.m.w as f32 || r.y >= self.m.h as f32 {
@@ -892,7 +928,7 @@ impl Overlay {
                 let _ = self.label(st, key, 42., false);
             }
         }
-        if self.thumbs.carry(key, delta, None)? {
+        if self.thumbs.carry(key, r, None)? {
             self.lift = Some((c, None));
         }
         Ok(())
@@ -906,17 +942,21 @@ impl Overlay {
         }
     }
 
-    pub fn sent_preview(&mut self) {
-        if let Some((_, until)) = &mut self.lift {
-            *until = Some(Instant::now() + Duration::from_millis(550));
+    pub fn sent_preview(&mut self, target: Rect, spring: smooth_motion::Spring) -> bool {
+        let Some((c, None)) = self.lift else { return false };
+        let to = target.offset(-(self.m.x as f32), -(self.m.y as f32));
+        if !self.thumbs.carry(self.local_preview(c), self.local_bounds(c), Some((to, spring))).unwrap_or(false) {
+            return false;
         }
+        self.lift = Some((c, Some(Instant::now() + Duration::from_secs_f32(spring.settle(0.0005)))));
+        true
     }
 
     fn release_preview(&mut self, motion: Motion) {
         let Some((c, None)) = self.lift else { return };
         if let Some(s) = motion.overview() {
-            let delta = (c.at.0 as f32 - c.grip.0, c.at.1 as f32 - c.grip.1);
-            if self.thumbs.carry(self.local_preview(c), delta, Some(s)).unwrap_or(false) {
+            let key = self.local_preview(c);
+            if self.thumbs.carry(key, self.local_bounds(c), Some((key.1, s))).unwrap_or(false) {
                 self.lift = Some((c, Some(Instant::now() + Duration::from_secs_f32(s.settle(0.0005)))));
                 return;
             }
@@ -1655,6 +1695,23 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 mod tests {
     use super::*;
     #[test]
+    fn drag_scales_from_the_grip_to_the_desktop_center_and_back() {
+        let desk = rect(-830., 20., 200., 100.);
+        let mut c = Cargo { win: 1, home: rect(-960., 400., 800., 600.), grip: (-800., 670.), at: (-800, 670), zoom: 1., to: None };
+        let small = 88. / 600.;
+        for (y, f) in [(670, 0.), (370, 0.5), (70, 1.), (35, 1.), (370, 0.5), (670, 0.), (750, 0.)] {
+            c.at = (-750, y);
+            c.zoom = c.target_zoom(desk);
+            assert!((c.zoom - (1. - f * (1. - small))).abs() < 0.0001);
+            let r = c.bounds();
+            assert!((r.x + r.w * 0.2 + 750.).abs() < 0.001);
+            assert!((r.y + r.h * 0.45 - y as f32).abs() < 0.001);
+        }
+        c.home = rect(-850., 500., 100., 80.);
+        assert_eq!(c.target_zoom(desk), 1.);
+    }
+
+    #[test]
     #[ignore = "requires a signed-in Windows desktop and shared DWM thumbnails"]
     fn native_mission_spread() {
         use smooth_platform::util;
@@ -1705,6 +1762,20 @@ mod tests {
         overlay.tick(deadline);
         assert!(overlay.lift.is_none());
         assert_eq!(overlay.wanted_pictures(), before);
+        let desktop_tile = overlay.desktop_tile(Some(2)).unwrap();
+        let destination = overlay.drop_tile(&st, 2, h).unwrap();
+        assert!(desktop_tile.contains(destination.cx(), destination.cy()));
+        let mut carried = overlay.preview(h, (310., 320.)).unwrap();
+        carried.at = (desktop_tile.cx() as i32, desktop_tile.cy() as i32);
+        carried.zoom = carried.target_zoom(desktop_tile);
+        assert!(carried.zoom < 1.);
+        overlay.drag_preview(&st, carried).unwrap();
+        assert!(overlay.sent_preview(destination, motion.overview().unwrap()));
+        assert_eq!(overlay.wanted_pictures(), before);
+        let deadline = overlay.lift.unwrap().1.unwrap();
+        overlay.tick(deadline);
+        assert!(overlay.lift.is_none());
+        assert!(overlay.thumbs.shows(&before));
         let chip = control(&overlay, A::Toggle).unwrap();
         let desktop = |o: &Overlay| o.sheet.as_ref().unwrap().page.out.spots.iter().find(|s| matches!(s.act, Act::Desktop(1))).unwrap().r;
         let row = desktop(&overlay);

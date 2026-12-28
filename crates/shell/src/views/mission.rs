@@ -76,6 +76,15 @@ pub fn badge(ui: &Ui, id: &str, title: &str, size: f32) {
     caption(ui, title, rect(4., icon.bottom() + 1., r.w - 8., 19.), 12.5, 600);
 }
 
+pub fn miniature(frames: &[(isize, Rect, u128)], r: Rect) -> impl Fn(Rect) -> Rect {
+    let extent = frames.iter().fold((0f32, 0f32, 1f32, 1f32), |(x, y, w, h), (_, r, _)| (x.min(r.x), y.min(r.y), w.max(r.right()), h.max(r.bottom())));
+    let a = r.inset(7., 6.);
+    let a = rect(a.x, a.y, a.w, (a.h - 19.).max(1.));
+    let k = (a.w / (extent.2 - extent.0)).min(a.h / (extent.3 - extent.1));
+    let bounds = a.center((extent.2 - extent.0) * k, (extent.3 - extent.1) * k);
+    move |f| rect(bounds.x + (f.x - extent.0) * k, bounds.y + (f.y - extent.1) * k, f.w * k, f.h * k)
+}
+
 fn desktop_strip(ui: &mut Ui, picker: &Picker) {
     let (st, c) = (ui.st, ui.c);
     let model = &st.mission;
@@ -89,7 +98,6 @@ fn desktop_strip(ui: &mut Ui, picker: &Picker) {
     if first > 0 {
         ui.icon_button(rect(row.x - 34., row.y + h / 2. - 16., 32., 32.), g::LEFT, "Previous desktops", Act::ScrollDesktops(-1));
     }
-    let extent = data.frames.iter().fold((0f32, 0f32, 1f32, 1f32), |(x, y, w, h), (_, r, _)| (x.min(r.x), y.min(r.y), w.max(r.right()), h.max(r.bottom())));
     for i in first..first + visible {
         let (id, _) = data.desktops[i];
         let selected = id == data.current;
@@ -103,13 +111,10 @@ fn desktop_strip(ui: &mut Ui, picker: &Picker) {
         } else {
             ui.p.fill_gradient(r, 11., &[(0., c.accent), (1., ink)], false);
         }
-        let a = r.inset(7., 6.);
-        let a = rect(a.x, a.y, a.w, (a.h - 19.).max(1.));
-        let k = (a.w / (extent.2 - extent.0)).min(a.h / (extent.3 - extent.1));
-        let bounds = a.center((extent.2 - extent.0) * k, (extent.3 - extent.1) * k);
+        let project = miniature(&data.frames, r);
         let mut icons = Vec::new();
         for (source, f, _) in data.frames.iter().filter(|(_, _, desk)| *desk == id).take(20) {
-            let tile = rect(bounds.x + (f.x - extent.0) * k, bounds.y + (f.y - extent.1) * k, f.w * k, f.h * k);
+            let tile = project(*f);
             if *source != 0 && tile.w >= 5. && tile.h >= 5. {
                 ui.out.thumbs.push((*source, tile));
             }
