@@ -568,3 +568,7 @@ Top right = 右上
 Bottom left = 左下
 Bottom right = 右下
 Fill screen = 画面いっぱいに表示
+Maximized windows = 最大化したウィンドウ
+Restore eligible windows on this display once = この画面の対象ウィンドウを一度だけ元に戻す
+Tile now = 並べる
+No eligible windows to restore = 元に戻せるウィンドウがありません

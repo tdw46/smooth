@@ -565,3 +565,7 @@ Top right = In alto a destra
 Bottom left = In basso a sinistra
 Bottom right = In basso a destra
 Fill screen = Riempi schermo
+Maximized windows = Finestre ingrandite
+Restore eligible windows on this display once = Ripristina una volta le finestre idonee su questo schermo
+Tile now = Affianca
+No eligible windows to restore = Nessuna finestra idonea da ripristinare

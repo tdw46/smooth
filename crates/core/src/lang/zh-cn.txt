@@ -568,3 +568,7 @@ Top right = 右上角
 Bottom left = 左下角
 Bottom right = 右下角
 Fill screen = 填满屏幕
+Maximized windows = 最大化窗口
+Restore eligible windows on this display once = 一次性还原此屏幕上符合条件的窗口
+Tile now = 立即平铺
+No eligible windows to restore = 没有可还原的窗口

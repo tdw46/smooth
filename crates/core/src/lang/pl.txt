@@ -565,3 +565,7 @@ Top right = Prawy górny róg
 Bottom left = Lewy dolny róg
 Bottom right = Prawy dolny róg
 Fill screen = Wypełnij ekran
+Maximized windows = Zmaksymalizowane okna
+Restore eligible windows on this display once = Przywróć pasujące okna na tym ekranie jeden raz
+Tile now = Ułóż teraz
+No eligible windows to restore = Brak pasujących okien do przywrócenia

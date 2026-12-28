@@ -224,6 +224,7 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    TileMaximized,
     Set(Change),
     Autostart(bool),
     Claude(Claude),

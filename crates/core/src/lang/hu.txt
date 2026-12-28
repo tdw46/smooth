@@ -566,3 +566,7 @@ Top right = Jobb felső
 Bottom left = Bal alsó
 Bottom right = Jobb alsó
 Fill screen = Képernyő kitöltése
+Maximized windows = Teljes méretű ablakok
+Restore eligible windows on this display once = Az alkalmas ablakok egyszeri visszaállítása ezen a kijelzőn
+Tile now = Mozaik
+No eligible windows to restore = Nincs visszaállítható ablak

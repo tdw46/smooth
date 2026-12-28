@@ -149,6 +149,23 @@ impl App {
             self.after(Tick::AutoTile, 135);
         }
     }
+    pub fn tile_maximized(&mut self, monitor: isize) {
+        if !self.st.cfg.bar.auto_tile || self.run.trial || self.run.hands_off || self.game || self.drag_window.is_some() || self.covered.contains(&monitor) || self.screen(monitor).is_none() {
+            return;
+        }
+        let list = self.lister.list();
+        let local = list.iter().filter(|w| w.monitor == monitor && !w.minimized);
+        let occupied = local.clone().filter(|w| Tile::candidate(w.hwnd)).count();
+        let room = 9usize.saturating_sub(occupied);
+        let restored = local.filter(|w| Tile::restore_maximized(w.hwnd, w.pid)).take(room).count();
+        if restored > 0 {
+            self.rooms.remove(&monitor);
+            self.schedule_tiles();
+        } else {
+            self.say(smooth_core::i18n::tr("Automatic tiling"), smooth_core::i18n::tr("No eligible windows to restore"));
+        }
+    }
+
     pub fn auto_tile(&mut self) {
         if !self.st.cfg.bar.auto_tile || self.run.trial || self.run.hands_off || self.game {
             return;
@@ -255,7 +272,7 @@ impl App {
         self.cancel(Tick::TitleDrag);
         self.outline(None);
         if let Some(d) = self.drag_window.take().filter(|d| d.owned) {
-            if let Some((w, r)) = d.tile.window.current() {
+            if let Some((w, r)) = d.tile.window.current().filter(|_| util::monitors().iter().any(|m| m.id == d.tile.window.monitor())) {
                 w.step(r, d.tile.original);
             }
         }
@@ -360,6 +377,8 @@ mod tests {
         let (tile, _) = batch[0];
         let at = (tile.original.cx() as i32, tile.original.y as i32 + (18. * m.scale) as i32);
         assert!(tile.window.caption(at));
+        assert!(tile.window.caption((at.0, tile.original.y as i32 + 54)));
+        assert!(!Tile::restore_maximized(tile.window.h, pid));
         assert!(!tile.window.caption((at.0, tile.original.cy() as i32)));
         let start = Instant::now();
         let mut drag = Drag::new(tile, at, Motion::default(), start);
@@ -421,6 +440,15 @@ mod tests {
         apply(&batch);
         pair.reverse();
         assert!(room.layout(&pair, &m, work).is_empty());
+        let mut changed = work;
+        changed.w -= 61.;
+        assert_eq!(room.layout(&pair, &m, changed).len(), 2);
+        for scale in [1., 1.25, 1.5, 2.] {
+            let simulated = util::Monitor { scale, x: -1350, w: 1350, y: -125, h: 2400, id: 9, primary: false, name: String::new() };
+            let threshold = (scale * 32.).round() as i32;
+            assert_eq!(seam(&simulated, (-1350 - threshold, 300)), Some((-1350, 300)));
+            assert!(seam(&simulated, (-1351 - threshold, 300)).is_none());
+        }
         wins::close(batch[1].0.window.h);
         let one = room.layout(&list(1), &m, work);
         assert_eq!(one.len(), 1);

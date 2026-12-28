@@ -569,3 +569,7 @@ Top right = Superior direito
 Bottom left = Inferior esquerdo
 Bottom right = Inferior direito
 Fill screen = Preencher tela
+Maximized windows = Janelas maximizadas
+Restore eligible windows on this display once = Restaurar uma vez as janelas compatíveis deste ecrã
+Tile now = Organizar
+No eligible windows to restore = Não há janelas compatíveis para restaurar

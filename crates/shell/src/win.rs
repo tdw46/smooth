@@ -25,6 +25,15 @@ fn arrange_test_pair() {
         let name = w!("SmoothLayoutFixture");
         let instance = GetModuleHandleW(None).unwrap().into();
         unsafe extern "system" fn fixture(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_NCHITTEST {
+                let mut r = windows::Win32::Foundation::RECT::default();
+                if unsafe { GetWindowRect(h, &mut r) }.is_ok() {
+                    let y = (l.0 >> 16) as i16 as i32 - r.top;
+                    if (5..66).contains(&y) {
+                        return LRESULT(HTCAPTION as isize);
+                    }
+                }
+            }
             unsafe { DefWindowProcW(h, m, w, l) }
         }
         assert_ne!(RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(fixture), hInstance: instance, lpszClassName: name, ..Default::default() }), 0);

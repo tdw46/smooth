@@ -568,3 +568,7 @@ Top right = Arriba a la derecha
 Bottom left = Abajo a la izquierda
 Bottom right = Abajo a la derecha
 Fill screen = Llenar pantalla
+Maximized windows = Ventanas maximizadas
+Restore eligible windows on this display once = Restaurar una vez las ventanas aptas de esta pantalla
+Tile now = Organizar
+No eligible windows to restore = No hay ventanas aptas para restaurar

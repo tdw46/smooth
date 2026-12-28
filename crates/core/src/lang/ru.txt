@@ -565,3 +565,7 @@ Top right = Справа вверху
 Bottom left = Слева внизу
 Bottom right = Справа внизу
 Fill screen = Заполнить экран
+Maximized windows = Развёрнутые окна
+Restore eligible windows on this display once = Однократно восстановить подходящие окна на этом экране
+Tile now = Разместить
+No eligible windows to restore = Нет подходящих окон для восстановления
