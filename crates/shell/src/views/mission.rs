@@ -33,6 +33,7 @@ pub struct Picker {
 impl Picker {
     pub fn new(screen: Rect, count: usize) -> Self {
         let mut windows = screen.inset(20., 16.);
+        windows.cut_top(super::spaces::HEADER);
         let row = windows.cut_top((windows.h * 0.178).clamp(82., 162.));
         windows.cut_top(18.);
         let capacity = (((row.w - 110.) / 154.).floor() as usize).max(1);
@@ -139,10 +140,10 @@ fn desktop_strip(ui: &mut Ui, picker: &Picker) {
             if data.removable(id) {
                 ui.icon_button(label.cut_right(25.), g::CLOSE, "Remove empty desktop", Act::RemoveDesktop(id, false));
             }
-            ui.icon_button(label.cut_right(25.), g::EDIT, "Rename desktop", Act::NameDesktop(id));
+
             let title_area = rect(r.x, r.bottom() + 5., r.w, 28.).inset((r.right() - label.right()).min(r.w * 0.28), 0.);
             caption(ui, &title, title_area, 12.5, if selected { 600 } else { 500 });
-            ui.spot(label, &title, 7., Act::Desktop(id)).alt = Act::NameDesktop(id);
+            ui.spot(label, &title, 7., Act::NameDesktop(id)).glow = None;
         }
     }
     let x = row.right() - 43.;
@@ -156,7 +157,7 @@ fn desktop_strip(ui: &mut Ui, picker: &Picker) {
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let picker = Picker::new(ui.p.area(), st.mission.data.desktops.len());
+    let mut picker = Picker::new(ui.p.area(), st.mission.data.desktops.len());
     let mut area = picker.windows;
     let (edge, clear) = picker.fade;
     let shade = smooth_core::color::rgb(if c.text.r > 0.5 { 0x090b16 } else { 0xf8f9ff });
@@ -177,8 +178,15 @@ pub fn draw(ui: &mut Ui) {
         false,
     );
     let strip = ui.out.thumbs.len();
+    let mut shelf = ui.p.area().inset(20., 16.);
+    let top = shelf.y;
+    super::spaces::draw(ui, &mut shelf);
+    let extra = shelf.y - top - super::spaces::HEADER;
+    picker.row = picker.row.offset(0., extra);
+    if st.shelf.hold.is_none() {
+        area.cut_top(extra);
+    }
     desktop_strip(ui, &picker);
-    super::spaces::draw(ui, &mut area);
     ui.out.thumbs[strip..].reverse();
     let windows = ui.out.thumbs.len();
     let data = &st.mission.data;
