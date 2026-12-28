@@ -65,14 +65,25 @@ pub fn frost_top(p: &mut Pixels, (edge, clear): (f32, f32)) {
     if stride == 0 || height == 0 {
         return;
     }
-    let mut fog = Pixels { w: p.w, h: height, bgra: p.bgra[..stride * height as usize].to_vec() };
-    fog.blur((p.w as usize / 96).clamp(4, 26));
-    for (y, row) in fog.bgra.chunks_exact(stride).enumerate() {
+    let radius = (p.w as usize / 96).clamp(4, 26);
+    let light = radius.div_ceil(4);
+    let start = (edge as usize).min(height as usize);
+    let end = (height as usize + 3 * (light + radius)).min(p.h as usize);
+    let mut band = Pixels { w: p.w, h: end as u32, bgra: p.bgra[..end * stride].to_vec() };
+    band.blur(light);
+    let soft = band.bgra[start * stride..height as usize * stride].to_vec();
+    band.blur(((radius * radius - light * light) as f32).sqrt().round() as usize);
+    let fog = band.bgra;
+    p.bgra[..start * stride].copy_from_slice(&fog[..start * stride]);
+    for y in start..height as usize {
         let t = ((height as f32 - y as f32) / falloff).min(1.);
-        let weight = (256. * t * t * (3. - 2. * t)) as u32;
-        for (x, &v) in row.iter().enumerate() {
-            let c = &mut p.bgra[y * stride + x];
-            *c = ((*c as u32 * (256 - weight) + v as u32 * weight) >> 8) as u8;
+        let k = (256. * t * t * (3. - 2. * t)).round() as u32;
+        let (a, b, c) = ((256 - k).pow(2), 2 * k * (256 - k), k * k);
+        let row = &mut p.bgra[y * stride..(y + 1) * stride];
+        let mid = &soft[(y - start) * stride..(y - start + 1) * stride];
+        let full = &fog[y * stride..(y + 1) * stride];
+        for ((v, &m), &f) in row.iter_mut().zip(mid).zip(full) {
+            *v = ((*v as u32 * a + m as u32 * b + f as u32 * c + 32768) >> 16) as u8;
         }
     }
 }
@@ -476,8 +487,9 @@ mod tests {
             let end = (picker.fade.1 * h as f32).ceil() as usize;
             assert_ne!(p.bgra[0], 0);
             assert_eq!(p.bgra[edge * 384], p.bgra[0]);
-            let middle = p.bgra[(edge + end) / 2 * 384];
-            assert!(middle > 0 && middle < p.bgra[0]);
+            let at = |i: usize| p.bgra[(edge + (end - edge) * i / 4) * 384];
+            assert!(at(0) > at(1) && at(1) > at(2) && at(2) > at(3) && at(3) > 0, "{:?}", [at(0), at(1), at(2), at(3)]);
+            assert!(p.bgra.chunks_exact(4).all(|pixel| pixel[3] == 255));
             assert_eq!(p.bgra[end * 384..], before.bgra[end * 384..]);
         }
     }

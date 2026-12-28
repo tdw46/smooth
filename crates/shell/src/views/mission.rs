@@ -41,7 +41,9 @@ impl Picker {
         let h = (pitch * 0.52).min(row.h - 36.).max(0.);
         let row = row.center(pitch * visible as f32 + 54., h + 36.);
         let fraction = |y: f32| ((y - screen.y) / screen.h.max(1.)).clamp(0., 1.);
-        let fade = (fraction(row.y + h), fraction(row.bottom() + 10.));
+        let edge = row.y + h;
+        let feather = (screen.h * 0.16).clamp(108., 216.);
+        let fade = (fraction(edge), fraction(edge + feather));
         Self { row, pitch, visible, h, windows, fade }
     }
 }
@@ -135,7 +137,16 @@ pub fn draw(ui: &mut Ui) {
     ui.p.fill_gradient(
         ui.p.area(),
         0.,
-        &[(0., shade.alpha(0.38)), (edge, shade.alpha(0.32)), (edge + fade * 0.25, shade.alpha(0.29)), (clear - fade * 0.25, shade.alpha(0.09)), (clear, shade.alpha(0.06)), (1., shade.alpha(0.07))],
+        &[
+            (0., shade.alpha(0.38)),
+            (edge, shade.alpha(0.32)),
+            (edge + fade * 0.125, shade.alpha(0.31)),
+            (edge + fade * 0.25, shade.alpha(0.28)),
+            (clear - fade * 0.25, shade.alpha(0.10)),
+            (clear - fade * 0.125, shade.alpha(0.07)),
+            (clear, shade.alpha(0.06)),
+            (1., shade.alpha(0.07)),
+        ],
         false,
     );
     let strip = ui.out.thumbs.len();
@@ -291,7 +302,9 @@ mod tests {
         for (w, h) in [(1920., 1080.), (2752., 1152.), (900., 1600.)] {
             let picker = Picker::new(rect(0., 0., w, h), 3);
             assert!((picker.fade.0 * h - picker.row.y - picker.h).abs() < 0.01);
-            assert!(picker.fade.1 * h > picker.row.bottom() && picker.fade.1 * h < picker.windows.y);
+            let span = (picker.fade.1 - picker.fade.0) * h;
+            assert!(picker.fade.1 * h > picker.windows.y && picker.fade.1 < 0.4);
+            assert!((107.9..=216.1).contains(&span));
             let area = picker.windows;
             for n in 1..=20 {
                 let frames = vec![rect(0., 0., 1280., 800.); n];
