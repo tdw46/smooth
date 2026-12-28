@@ -41,6 +41,7 @@ impl Snapshot {
 pub struct Model {
     pub data: Snapshot,
     pub walls: HashMap<(u128, isize), Rc<Bitmap>>,
+    pub frost: HashMap<(u128, isize), Rc<Bitmap>>,
     pub flight: Option<Transfer>,
     pub pending: isize,
     pub removing: Option<u128>,
@@ -97,6 +98,7 @@ type Slot = (u128, isize);
 pub struct Backgrounds {
     slots: HashMap<Slot, String>,
     changed: Pictures,
+    bands: Pictures,
 }
 
 impl Model {
@@ -107,6 +109,10 @@ impl Model {
 
     pub fn update_walls(&mut self, update: Backgrounds) {
         self.walls.retain(|slot, _| update.slots.contains_key(slot));
+        self.frost.retain(|slot, _| update.slots.contains_key(slot) && !update.changed.contains_key(slot));
+        for (slot, p) in update.bands {
+            self.frost.insert(slot, Bitmap::new(p.w, p.h, p.bgra));
+        }
         for (slot, p) in update.changed {
             self.walls.insert(slot, Bitmap::new(p.w, p.h, p.bgra));
         }
@@ -144,6 +150,7 @@ fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, Stri
     }
     let mut slots = HashMap::new();
     let mut changed = Pictures::new();
+    let mut bands = Pictures::new();
     let mut files = HashMap::<String, Vec<(Slot, u32, u32)>>::new();
     for (slot, src, (w, h)) in sources {
         let key = match &src {
@@ -174,15 +181,20 @@ fn backgrounds(ids: &[u128], size_factor: f32, previous: &mut HashMap<Slot, Stri
         for (slot, w, h) in jobs {
             let display = displays.get(&slot.1);
             let screen = display.map_or((w, h), |d| d.0);
-            let mut p = wallpaper::fill(&image, original, screen, (w, h));
+            let p = wallpaper::fill(&image, original, screen, (w, h));
             if let Some(&(_, band)) = display {
-                frost_top(&mut p, band);
+                let mut fog = p.clone();
+                frost_top(&mut fog, band);
+                fog.h = ((h as f32 * band.1).ceil() as u32).clamp(1, h);
+                fog.bgra.truncate((fog.w * fog.h * 4) as usize);
+                fog.bgra.shrink_to_fit();
+                bands.insert(slot, fog);
             }
             changed.insert(slot, p);
         }
     }
     previous.clone_from(&slots);
-    Some(Backgrounds { slots, changed })
+    Some(Backgrounds { slots, changed, bands })
 }
 
 fn wallpaper_worker(link: Link) -> Sender<(Vec<u128>, f32)> {
@@ -711,6 +723,12 @@ mod tests {
             if walls.changed.contains_key(&(id, 0)) {
                 assert!(monitors.iter().all(|m| walls.changed.contains_key(&(id, m.id))));
             }
+        }
+        for (slot, fog) in &walls.bands {
+            let clear = &walls.changed[slot];
+            assert_eq!(clear.w, fog.w);
+            assert!(fog.h > 0 && fog.h < clear.h);
+            assert_eq!(fog.bgra.len(), (fog.w * fog.h * 4) as usize);
         }
         assert!(backgrounds(&ids, 1., &mut key).is_none());
         assert_eq!(data.desktops.iter().filter(|d| d.0 == data.current).count(), 1);

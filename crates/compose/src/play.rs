@@ -50,6 +50,14 @@ impl Carrier {
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
+    pub fn sink(&self, to: Away, spring: Spring, after: Duration) -> Result<()> {
+        self.gone.set(Some(Instant::now() + after + spring.period() * 6));
+        go(&self.visual, h!("Offset.X"), None, to.x, Some(spring), after)?;
+        go(&self.visual, h!("Offset.Y"), None, to.y, Some(spring), after)?;
+        scale(&self.visual, None, to.scale, Some(spring), after)?;
+        go(&self.visual, h!("Opacity"), None, 0., Some(spring), after)
+    }
+
     /// Go there and disappear.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
