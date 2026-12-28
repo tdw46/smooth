@@ -87,6 +87,8 @@ struct Pic {
     id: isize,
     /// Only with rounded corners.
     page: Option<IDCompositionVisual2>,
+    bands: Vec<Band>,
+    extra: Vec<isize>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -161,6 +163,70 @@ fn dock_point(window: Rect, scale: f32, icon: Rect) -> (f32, f32, f32) {
 
 type Movement<'a> = (&'a [(isize, Rect)], smooth_motion::Spring, Travel);
 
+type Band = (IDCompositionVisual2, IDCompositionVisual2);
+const BANDS: usize = 12;
+
+fn bend(band: usize, height: f32, anchor: f32, target: f32) -> [(i32, i32, f32); 6] {
+    let start = band as f32 / BANDS as f32;
+    let stop = (band + 1) as f32 / BANDS as f32;
+    let weight = |p: f32| {
+        let t = if target >= height / 2. { p } else { 1. - p };
+        t * t * (3. - 2. * t)
+    };
+    let slope = (weight(stop) - weight(start)) / (stop - start);
+    let offset = weight(start) - slope * start;
+    let destination = if target >= height / 2. { target.max(height) } else { target.min(0.) };
+    let pull = |p: f32| {
+        let t = if target >= height / 2. { p } else { 1. - p };
+        weight(p) * (p * height + (destination - p * height) * t)
+    };
+    let y = (pull(stop) - pull(start)) / (stop - start);
+    [(1, 0, anchor * slope / height), (3, 0, anchor * offset), (1, 3, slope / height), (3, 3, offset), (1, 1, y / height), (3, 1, pull(start) - start * y)]
+}
+
+fn genie(t: &Tree, pic: &Pic, icon: Rect, duration: f32, restore: bool) -> Result<()> {
+    let h = pic.fills.h / pic.k;
+    let anchor = (icon.cx() - pic.fills.x) / pic.k;
+    unsafe {
+        for (i, (band, _)) in pic.bands.iter().enumerate() {
+            let matrix = t.dev.CreateMatrixTransform3D()?;
+            for (row, col, amplitude) in bend(i, h, anchor, (icon.cy() - pic.fills.y) / pic.k) {
+                let value = if row == col { 1. } else { 0. };
+                let curve = t.dev.CreateAnimation()?;
+                let peak = duration * if restore { 0.32 } else { 0.68 };
+                let amp = amplitude * 7.5;
+                curve.AddCubic(0., value, 0., 3. * amp / peak.powi(2), -2. * amp / peak.powi(3))?;
+                let tail = duration - peak;
+                curve.AddCubic(peak as f64, value + amp, 0., -3. * amp / tail.powi(2), 2. * amp / tail.powi(3))?;
+                curve.End(duration as f64, value)?;
+                matrix.SetMatrixElement(row, col, &curve)?;
+            }
+            band.SetEffect(&matrix)?;
+        }
+        Ok(())
+    }
+}
+
+fn sliced(t: &Tree, visual: &IUnknown, mut next: impl FnMut() -> Result<IUnknown>, size: (f32, f32)) -> Result<(IDCompositionVisual2, Vec<Band>)> {
+    use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+    unsafe {
+        let root = t.dev.CreateVisual()?;
+        let mut bands = Vec::with_capacity(BANDS);
+        for i in 0..BANDS {
+            let child = if i == 0 { visual.clone() } else { next()? };
+            let part = t.dev.CreateVisual()?;
+            let clip = t.dev.CreateVisual()?;
+            clip.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+            clip.SetClip2(&D2D_RECT_F { left: 0., top: size.1 * i as f32 / BANDS as f32, right: size.0, bottom: size.1 * (i + 1) as f32 / BANDS as f32 })?;
+            clip.AddVisual(&child.cast::<IDCompositionVisual2>()?, false, None)?;
+            part.AddVisual(&clip, false, None)?;
+            root.AddVisual(&part, false, None)?;
+            bands.push((part, clip));
+        }
+        Ok((root, bands))
+    }
+}
+
 fn moving_layers(origins: &[(isize, Rect)], pictures: &[Pic]) -> Vec<(usize, Rect)> {
     origins
         .iter()
@@ -211,8 +277,36 @@ impl Thumbs {
                     }
                     Travel::Arrive(x) => (shifted(interpolate(1.), x), interpolate(1.), Some((0., 1.))),
                 };
+                if let Travel::Dock { icon, restore } = way {
+                    if !pic.bands.is_empty() {
+                        genie(tree, pic, icon, way.duration(spring), restore)?;
+                    }
+                }
                 let matrix = tree.dev.CreateMatrixTransform()?;
-                let curve = |a, b| curve_until(tree, a, b, spring, way.duration(spring));
+                let curve = |a, b| {
+                    if matches!(way, Travel::Dock { .. }) && !pic.bands.is_empty() {
+                        let d = way.duration(spring);
+                        let anim = tree.dev.CreateAnimation()?;
+                        let ease = smooth_motion::Spring::new(6. / d, 1.);
+                        let sample = |t: f32| {
+                            let (x, v) = ease.sample(0., 0., 1., t);
+                            let (y, w) = ease.sample(0., 0., 1., d - t);
+                            (a + (b - a) * x / (x + y), (b - a) * (v * y + w * x) / (x + y).powi(2))
+                        };
+                        let step = d / 24.;
+                        for i in 0..24 {
+                            let t = i as f32 * step;
+                            let (x, v) = sample(t);
+                            let (y, w) = sample(t + step);
+                            let slope = (y - x) / step;
+                            anim.AddCubic(t as f64, x, v, (3. * slope - 2. * v - w) / step, (v + w - 2. * slope) / (step * step))?;
+                        }
+                        anim.End(d as f64, b)?;
+                        Ok::<_, Error>(anim)
+                    } else {
+                        curve_until(tree, a, b, spring, way.duration(spring))
+                    }
+                };
                 let scale = curve(start.0, end.0)?;
                 matrix.SetMatrixElement(0, 0, &scale)?;
                 matrix.SetMatrixElement(1, 1, &scale)?;
@@ -303,6 +397,23 @@ impl Thumbs {
         unsafe { tree.dev.Commit().is_ok() }
     }
 
+    pub fn freeze_dock(&self) {
+        if let [pic] = self.shown.as_slice() {
+            unsafe {
+                const DWM_TNP_FREEZE: u32 = 0x10_0000;
+                let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_FREEZE, ..Default::default() };
+                let _ = DwmUpdateThumbnailProperties(pic.id, &p);
+                if let (Some(t), Some((_, first))) = (&self.tree, pic.bands.first()) {
+                    let _ = first.SetClip(None::<&IDCompositionClip>);
+                    for (_, clip) in &pic.bands[1..] {
+                        let _ = clip.RemoveAllVisuals();
+                    }
+                    let _ = t.dev.Commit();
+                }
+            }
+        }
+    }
+
     pub fn fade_dock(&self, seconds: f32) -> Result<()> {
         let (Some(tree), [pic]) = (&self.tree, self.shown.as_slice()) else { return Ok(()) };
         let Some(page) = &pic.page else { return Ok(()) };
@@ -322,9 +433,10 @@ impl Thumbs {
         let list = [(source, window)];
         let way = Travel::Dock { icon, restore };
         self.apply(&list, 8., Frame::Dock);
+
         if self.travel(&list, spring, way) == Ok(1) {
             self.wanted.extend_from_slice(&list);
-            Some(if restore { way.duration(spring) } else { spring.settle(0.04) })
+            Some(way.duration(spring))
         } else {
             self.clear();
             None
@@ -416,6 +528,9 @@ impl Thumbs {
     fn drop_pic(&self, p: Pic) {
         unsafe {
             let _ = DwmUnregisterThumbnail(p.id);
+            for id in p.extra {
+                let _ = DwmUnregisterThumbnail(id);
+            }
             if let (Some(v), Some(t)) = (p.page, &self.tree) {
                 let _ = t.host.RemoveVisual(&v);
             }
@@ -450,15 +565,46 @@ impl Thumbs {
                     let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
                     if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
                         let v = IUnknown::from_raw(v);
-                        if let Ok(page) = place(t, &v, q, k, (w, h), radius) {
+                        let mut extra = Vec::new();
+                        let slices = (frame == Frame::Dock)
+                            .then(|| {
+                                sliced(
+                                    t,
+                                    &v,
+                                    || {
+                                        let (mut ptr, mut key) = (std::ptr::null_mut(), 0isize);
+                                        f(win, source, 2, &p, t.dev.as_raw(), &mut ptr, &mut key).ok()?;
+                                        extra.push(key);
+                                        if ptr.is_null() {
+                                            return Err(Error::empty());
+                                        }
+                                        Ok(IUnknown::from_raw(ptr))
+                                    },
+                                    (w, h),
+                                )
+                            })
+                            .and_then(Result::ok);
+                        let (content, bands) = match slices {
+                            Some((root, bands)) => (root.into(), bands),
+                            None => {
+                                for key in extra.drain(..) {
+                                    let _ = DwmUnregisterThumbnail(key);
+                                }
+                                (v, Vec::new())
+                            }
+                        };
+                        if let Ok(page) = place(t, &content, q, k, (w, h), if bands.is_empty() { radius } else { 0. }) {
                             let _ = DwmUnregisterThumbnail(plain);
-                            return Some(Pic { source: src, at, fills: q, k, id, page: Some(page) });
+                            return Some(Pic { source: src, at, fills: q, k, id, page: Some(page), bands, extra });
+                        }
+                        for key in extra {
+                            let _ = DwmUnregisterThumbnail(key);
                         }
                         let _ = DwmUnregisterThumbnail(id);
                     }
                 }
             }
-            let p = Pic { source: src, at, fills: q, k, id: plain, page: None };
+            let p = Pic { source: src, at, fills: q, k, id: plain, page: None, bands: Vec::new(), extra: Vec::new() };
             p.put();
             Some(p)
         }
@@ -509,7 +655,9 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32
         clip.SetBottomRightRadiusY2(q)?;
         let page = t.dev.CreateVisual()?;
         page.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: at.x, M32: at.y })?;
-        page.SetClip(&clip)?;
+        if radius > 0. {
+            page.SetClip(&clip)?;
+        }
         page.AddVisual(&v, false, None)?;
         t.host.AddVisual(&page, false, None)?;
         Ok(page)
@@ -548,6 +696,38 @@ mod tests {
     }
 
     #[test]
+    fn genie_is_continuous_and_aims_at_the_icon() {
+        for (anchor, target) in [(-350., 1130.), (2320., 1130.), (1360., -470.), (630., 690.)] {
+            for strength in [0., 1., 4., 7.5] {
+                let mut last: Option<(f32, f32)> = None;
+                for band in 0..BANDS {
+                    let coeffs = bend(band, 720., anchor, target);
+                    let project = |y: f32| {
+                        let term = |i: usize| strength * (coeffs[i].2 * y + coeffs[i + 1].2);
+                        let d = 1. + term(2);
+                        assert!(d > 0.);
+                        ((640. + term(0)) / d, (y + term(4)) / d)
+                    };
+                    let top = project(band as f32 * 60.);
+                    let bottom = project((band + 1) as f32 * 60.);
+                    assert!(top.1 < bottom.1);
+                    if let Some((x, y)) = last {
+                        assert!((x - top.0).abs() < 0.01 && (y - top.1).abs() < 0.01);
+                    }
+                    if strength == 0. {
+                        assert_eq!(top, (640., band as f32 * 60.));
+                    }
+                    if strength == 7.5 && (target < 0. && band == 0 || target > 0. && band == BANDS - 1) {
+                        let tip = if target < 0. { top } else { bottom };
+                        assert!((tip.0 - anchor).abs() < (640. - anchor).abs() * 0.13);
+                    }
+                    last = Some(bottom);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dock_point_centres_any_window_on_the_clicked_icon() {
         for window in [rect(0., 0., 3440., 1440.), rect(-42., 150., 540., 970.)] {
             for icon in [rect(180., 9., 38., 34.), rect(2440., 1360., 57., 51.)] {
@@ -561,7 +741,7 @@ mod tests {
 
     #[test]
     fn overview_stacks_by_native_depth_even_when_reusing_previews() {
-        let pic = |source, y| Pic { source, at: rect(0., y, 120., 80.), fills: Rect::default(), k: 1., id: 0, page: None };
+        let pic = |source, y| Pic { source, at: rect(0., y, 120., 80.), fills: Rect::default(), k: 1., id: 0, page: None, bands: Vec::new(), extra: Vec::new() };
         let pages = [pic(10, 8.), pic(20, 8.), pic(20, 200.), pic(30, 200.), pic(10, 200.)];
         let stack = |ids: &[isize]| {
             let order = ids.iter().map(|&h| (h, Rect::default())).collect::<Vec<_>>();

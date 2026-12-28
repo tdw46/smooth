@@ -1321,6 +1321,7 @@ impl Overlay {
             } else if !flight.fading && (!flight.sent || now < flight.end) {
                 if !flight.sent {
                     flight.sent = true;
+                    self.thumbs.freeze_dock();
                     if flight.window.restore() {
                         flight.end = now + Duration::from_millis(380);
                     } else {
