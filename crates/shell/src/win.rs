@@ -40,7 +40,9 @@ fn arrange_test_pair() {
         let first = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, name, w!("Smooth layout fixture 1"), WS_OVERLAPPEDWINDOW, 70, 100, 480, 320, None, None, Some(instance), None).unwrap();
         SetLayeredWindowAttributes(first, COLORREF(0), 0, LWA_ALPHA).unwrap();
         let _ = ShowWindow(first, SW_SHOWNOACTIVATE);
-        let second = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, name, w!("Smooth layout fixture 2"), WS_OVERLAPPEDWINDOW, 200, 220, 510, 345, None, None, Some(instance), None).unwrap();
+        let launcher = w!("LarpLauncherWindow");
+        assert_ne!(RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(fixture), hInstance: instance, lpszClassName: launcher, ..Default::default() }), 0);
+        let second = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, launcher, w!("Smooth layout fixture 2"), WS_OVERLAPPEDWINDOW, 200, 220, 510, 345, None, None, Some(instance), None).unwrap();
         SetLayeredWindowAttributes(second, COLORREF(0), 0, LWA_ALPHA).unwrap();
         let _ = ShowWindow(second, SW_SHOWNOACTIVATE);
         let thread = GetCurrentThreadId();

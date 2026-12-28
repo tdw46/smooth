@@ -111,15 +111,12 @@ impl Divider {
         let done = released && self.spring.settled(now);
         let delta = if done { to } else { self.spring.value(now).round().clamp(self.low, self.high) };
         for (t, leading, pending) in &mut self.tiles {
-            if !done && !t.window.live_resize() {
-                continue;
-            }
             let Some(current) = t.window.bounds() else { continue };
             if !done && *pending == Some(current) {
                 continue;
             }
             let next = resize(t.original, self.vertical, *leading, delta);
-            *pending = (current != next && t.window.step(current, next)).then_some(current);
+            *pending = ((current != next || (done && pending.is_some())) && t.window.step(current, next)).then_some(current);
         }
         !done
     }

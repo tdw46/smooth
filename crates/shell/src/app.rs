@@ -195,6 +195,7 @@ pub struct App {
     pub snap_sizes: crate::arrange::Sizes,
     pub pulling: Option<crate::arrange::Pull>,
     pub pending_layout: Option<crate::arrange::Adaptive>,
+    pub focus_order: Vec<(isize, u32)>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -318,6 +319,7 @@ impl App {
             snap_sizes: Default::default(),
             pulling: None,
             pending_layout: None,
+            focus_order: Vec::new(),
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -984,6 +986,13 @@ impl App {
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
         }
+        if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h && !w.minimized) {
+            let key = (h, w.pid);
+            if self.focus_order.first() != Some(&key) {
+                self.focus_order.retain(|&id| id != key);
+                self.focus_order.insert(0, key);
+            }
+        }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
 
@@ -1530,6 +1539,7 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         self.snap_sizes.retain(&list);
+        self.focus_order.retain(|&(h, pid)| list.iter().any(|w| w.hwnd == h && w.pid == pid));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         if !self.switch_all.is_empty() {
             let selected = st.switch.get(st.selected).copied();

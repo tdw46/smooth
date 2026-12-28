@@ -16,8 +16,8 @@ Drag windows directly. Settings → Bar → Window management contains the switc
 | Hold Alt while dragging a title bar | Enter tiling even with edge snapping off. Move across panes to swap. Drop to commit. Esc restores the preview. Include covered and maximized apps on the destination screen, leaving minimized windows alone. |
 | Hold Shift before starting | Keep Windows behavior. Shift during Smooth movement suppresses the target. Esc cancels. |
 | Drag an app preview | Use the same seven zones. Maximized and minimized previews can restore into a zone. Return to the bar to cancel. |
-| Quick settings → Tiling | Pick a display and click Desk, Centre and rails, or Rows. Apply once and remember the preset for Alt-drag. Opening and closing apps leaves placements alone. |
-| Resize a shared edge | Drag a native inside border. One spring drives both sides of the joint, constrained by the minimum sizes of all connected windows. |
+| Quick settings → Tiling | Pick a display and click Desk, Centre and rails, or Rows. Give the last focused eligible window on that display the largest pane. Adjust splits to respect minimum sizes. Resolve equal areas by proximity and remember the preset for Alt-drag. Opening and closing apps leaves placements alone. |
+| Resize a shared edge | Drag a native inside border. One spring drives both sides of the joint, constrained by the minimum sizes of all connected windows. Slow windows receive the latest divider position as they respond during the drag. |
 
 ### Implementation
 
