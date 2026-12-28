@@ -69,6 +69,7 @@ pub struct Adaptive {
     tiles: Vec<Tile>,
     plan: Option<Plan>,
     restored: Vec<wins::Restored>,
+    priority: Vec<isize>,
     start: Instant,
 }
 
@@ -83,7 +84,23 @@ impl Adaptive {
                 restored.push(old);
             }
         }
-        Self { monitor: m.id, tiles, plan: None, restored, start: Instant::now() }
+        Self { monitor: m.id, tiles, plan: None, restored, priority: Vec::new(), start: Instant::now() }
+    }
+
+    fn menu(list: &[wins::Win], m: &util::Monitor, before: isize, active: isize, history: &[(isize, u32)]) -> Self {
+        let mut layout = Self::begin(list, m, None);
+        let mut local: Vec<_> = list.iter().filter(|w| w.monitor == m.id && !w.minimized).collect();
+        local.sort_by_key(|w| {
+            if w.hwnd == before {
+                0
+            } else if w.hwnd == active {
+                1
+            } else {
+                history.iter().position(|&id| id == (w.hwnd, w.pid)).map_or(usize::MAX, |i| i + 2)
+            }
+        });
+        layout.priority = local.iter().map(|w| w.hwnd).collect();
+        layout
     }
 
     fn ready(&mut self, scale: f32) -> bool {
@@ -95,6 +112,9 @@ impl Adaptive {
                     return false;
                 }
             }
+        }
+        if !self.priority.is_empty() {
+            self.tiles.sort_by_key(|t| self.priority.iter().position(|&h| h == t.window.h).unwrap_or(usize::MAX));
         }
         true
     }
@@ -158,10 +178,12 @@ impl App {
             return;
         }
         let Some(m) = util::monitors().into_iter().find(|s| s.id == monitor) else { return };
+        let before = wins::root_owner(self.before());
+        let active = self.st.active;
         self.set(|c| c.bar.tiling = kind);
         self.close(false);
         self.cancel_layout();
-        self.pending_layout = Some(Adaptive::begin(&self.lister.list(), &m, None));
+        self.pending_layout = Some(Adaptive::menu(&self.lister.list(), &m, before, active, &self.focus_order));
         self.apply_layout();
     }
 
@@ -254,7 +276,21 @@ impl App {
             at
         } else if p.caption || (p.at != at && w.caption(p.at)) {
             p.at
-        } else if self.snap_sizes.get(w).is_some() {
+        } else {
+            let gap = (8. * s.m.scale).round();
+            let work = wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height());
+            let tiled = |t: Tile| {
+                self.snap_sizes.get(t.window).is_some()
+                    || work.is_some_and(|area| {
+                        let inner = area.inset(gap, gap);
+                        let r = t.visible();
+                        let margins = [r.x - inner.x, r.y - inner.y, inner.right() - r.right(), inner.bottom() - r.bottom()];
+                        margins.iter().all(|&d| d >= -2.) && margins.iter().any(|d| d.abs() <= 2.)
+                    })
+            };
+            if !tiled(tile) {
+                return;
+            }
             let mut tiles = vec![tile];
             tiles.extend(
                 self.lister
@@ -262,15 +298,13 @@ impl App {
                     .into_iter()
                     .filter(|x| x.hwnd != w.h && !x.minimized && x.monitor == display)
                     .filter_map(|x| Tile::capture(x.hwnd, display, s.m.scale))
-                    .filter(|t| self.snap_sizes.get(t.window).is_some() && t.window.native_loop() == Some(false)),
+                    .filter(|t| tiled(*t) && t.window.native_loop() == Some(false)),
             );
-            divider = Divider::find(&tiles, p.at, (8. * s.m.scale).round());
+            divider = Divider::find(&tiles, p.at, gap);
             if divider.is_none() {
                 return;
             }
             p.at
-        } else {
-            return;
         };
         if divider.is_none() && !self.st.cfg.bar.title_snap && !down(VK_MENU) {
             if w.native_loop() == Some(true) {
@@ -516,6 +550,7 @@ mod tests {
             }
         };
         let mut pair = list(2);
+        pair.sort_by(|a, b| a.title.cmp(&b.title));
         let m = util::monitors().remove(0);
         let work = wins::work_area(&m, false, 70).unwrap();
         let layout = |windows: &[wins::Win], work| {
@@ -595,11 +630,19 @@ mod tests {
         let mut divider = Divider::find(&participants, edge, (8. * m.scale).round()).unwrap();
         let started = Instant::now();
         let mut samples = Vec::new();
-        while divider.advance((edge.0 + 90, edge.1), Instant::now(), Motion::default(), true) {
+        assert!(!participants[1].window.live_resize());
+        let mut launcher_widths = Vec::new();
+        while divider.advance((edge.0 + 90, edge.1), Instant::now(), Motion::default(), started.elapsed() >= Duration::from_millis(240)) {
+            if started.elapsed() < Duration::from_millis(240) {
+                launcher_widths.push(participants[1].window.bounds().unwrap().w);
+            }
             assert!(started.elapsed() < Duration::from_secs(3));
             samples.push(participants[0].window.bounds().unwrap().w);
             std::thread::sleep(Duration::from_millis(9));
         }
+        launcher_widths.dedup();
+        println!("{} launcher widths before release", launcher_widths.len());
+        assert!(launcher_widths.len() > 3);
         samples.dedup();
         assert!(samples.len() > 3);
         for (i, t) in participants.iter().enumerate() {
@@ -619,6 +662,15 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
+        let small = participants[1].window.h;
+        let large = participants[0].window.h;
+        let mut menu = Adaptive::menu(&pair, &m, small, large, &[]);
+        assert!(menu.ready(m.scale));
+        assert_eq!(menu.tiles[0].window.h, small);
+        let swapped = Plan::new(&menu.tiles, work, (8. * m.scale).round(), Tiling::Desk, None).unwrap().targets(&menu.tiles);
+        assert_eq!(swapped[0].0.window.h, small);
+        assert_eq!(swapped[0].1, participants[0].original);
+        apply(&swapped);
         pair.reverse();
         for (tile, expected) in layout(&pair, work) {
             assert_eq!(tile.original, expected, "tile {tile:?} in {work:?}");

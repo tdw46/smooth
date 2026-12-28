@@ -1,4 +1,5 @@
 use super::{Layout, Rect, Tile, Tiling};
+mod menu;
 
 pub(super) struct Plan {
     pub slots: Vec<Rect>,
@@ -74,10 +75,26 @@ impl Plan {
             let layouts = std::iter::once(kind.slots(work, gap, n))
                 .chain(Tiling::ALL.iter().filter(|&&k| k != kind && n <= 6).map(|k| k.slots(work, gap, n)))
                 .chain(Layout::ALL.into_iter().filter(|_| n <= 9).map(|k| k.slots(work, gap, n)));
+            let mut fallback = None;
             for slots in layouts {
-                if let Some(order) = assign(&bounds, &slots, point) {
-                    return Some(Self { slots, order });
+                if point.is_none() {
+                    if let Some(plan) = menu::focused(&bounds, &slots, work, gap) {
+                        return Some(plan);
+                    }
+                    if fallback.is_some() {
+                        continue;
+                    }
                 }
+                if let Some(order) = assign(&bounds, &slots, point) {
+                    let plan = Self { slots, order };
+                    if point.is_some() {
+                        return Some(plan);
+                    }
+                    fallback = Some(plan);
+                }
+            }
+            if fallback.is_some() {
+                return fallback;
             }
         }
         None
