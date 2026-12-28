@@ -198,6 +198,13 @@ fn media(ui: &mut Ui, r: Rect) {
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
 }
 
+pub(super) fn playback_button<'a>(ui: &'a mut Ui, r: Rect, playing: bool, cmd: smooth_platform::media::Cmd, ink: Option<smooth_core::color::Color>) -> &'a mut Spot {
+    if let Some(ink) = ink {
+        ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, r, 14.0, ink);
+    }
+    ui.spot(r, if playing { tr("Pause") } else { tr("Play") }, r.h / 2., Act::Media(cmd))
+}
+
 pub(super) fn transport_keys(
     ui: &mut Ui,
     keys: Rect,
@@ -215,8 +222,7 @@ pub(super) fn transport_keys(
     if let Some(cmd) = toggle {
         ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
         let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
-        ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
-        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
+        playback_button(ui, k, playing, cmd, Some(ink));
     }
     if let Some(cmd) = next {
         ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd));

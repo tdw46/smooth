@@ -305,7 +305,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
-                if mode != "music" {
+                if matches!(mode, "pause" | "play") {
+                    st.artwork_hover = Some(1);
+                    st.track.as_mut()?.playing = mode == "pause";
+                } else if mode != "music" {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);

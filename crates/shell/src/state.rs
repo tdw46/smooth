@@ -427,6 +427,7 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub volume_held: bool,
+    pub artwork_hover: Option<isize>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -518,6 +519,7 @@ impl State {
             shot: None,
             volume_until: None,
             volume_held: false,
+            artwork_hover: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -648,7 +650,7 @@ impl State {
             Pill::Session
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.track.as_ref().is_some_and(|t| t.playing || self.artwork_hover.is_some()) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
