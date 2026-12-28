@@ -622,7 +622,9 @@ impl App {
             Tick::Paste => self.go_on_pasting(),
             Tick::DesktopFlight => self.fly_desktop(),
             Tick::RetireOverview => {
-                if self.panel() != Some(&What::Overview) {
+                if self.drag_window.is_some() || self.pulling.is_some() || self.shown.cargo.is_some() {
+                    self.later(Tick::RetireOverview, 500);
+                } else if self.panel() != Some(&What::Overview) {
                     if let Some(deadline) = self.screens.iter().filter(|s| s.overview_only).filter_map(Overlay::returning_until).max().filter(|d| *d > Instant::now()) {
                         self.later(Tick::RetireOverview, deadline.saturating_duration_since(Instant::now()).as_millis() as u64 + 1);
                         return;

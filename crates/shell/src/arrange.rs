@@ -187,7 +187,7 @@ impl App {
         motion.reduced |= !self.st.cfg.bar.spring_snap;
         let mut batch = vec![];
         for s in &self.screens {
-            if self.covered.contains(&s.m.id) {
+            if s.overview_only || self.covered.contains(&s.m.id) {
                 continue;
             }
             let Some(work) = wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height()) else { continue };
@@ -201,6 +201,19 @@ impl App {
         }
         if !self.glides.is_empty() {
             self.after(Tick::Glide, 8);
+        }
+    }
+
+    pub fn drag_display(&mut self, id: isize) {
+        if self.screen(id).is_some() || self.run.trial || self.run.screens != 0 {
+            return;
+        }
+        let Some(m) = util::monitors().into_iter().find(|m| m.id == id) else { return };
+        if let Ok(mut s) = crate::overlay::Overlay::new(&self.gfx, &self.st, &m) {
+            s.overview_only = true;
+            self.screens.push(s);
+            self.dirty |= topic::VIEW;
+            self.later(Tick::RetireOverview, 700);
         }
     }
 
@@ -229,7 +242,9 @@ impl App {
             return;
         }
         let at = util::cursor();
-        let Some(s) = self.screen(util::monitor_at(at.0, at.1)) else { return };
+        let display = util::monitor_at(at.0, at.1);
+        self.drag_display(display);
+        let Some(s) = self.screen(display) else { return };
         if Tile::maximized_size(p.h).is_some() {
             self.pulling = Some(p);
             self.after(Tick::TitleDrag, 8);
@@ -311,6 +326,7 @@ impl App {
         if near.is_none() {
             d.screen = util::monitor_at(at.0, at.1);
         }
+        self.drag_display(d.screen);
         let s = self.screen(d.screen);
         let work = s.and_then(|s| wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height()));
         let landing = s.zip(work).filter(|_| !down(VK_SHIFT)).and_then(|(s, r)| d.tile.target(&s.m, r, near.unwrap_or(at)));
@@ -424,7 +440,7 @@ mod tests {
         };
         let edge = (m.x + 1, m.y + m.h / 2);
         let landing = tile.target(&m, work, edge).unwrap();
-        assert_eq!(landing.zone, Some(smooth_core::layout::Zone::Left));
+        assert_eq!(landing.zone, Some(if m.h > m.w { smooth_core::layout::Zone::Bottom } else { smooth_core::layout::Zone::Left }));
         assert!(tile.target(&m, work, (m.x + m.w / 2, m.y + m.h / 2)).is_none());
         apply(&[(tile, tile.destination(landing.seen).unwrap())]);
         let mut sizes = Sizes::default();

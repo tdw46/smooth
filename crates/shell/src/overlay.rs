@@ -344,7 +344,11 @@ impl Overlay {
 
     /// Keep maximised windows off the bar.
     pub fn band_height(&self) -> i32 {
-        (layout::STRIP * self.scale).round() as i32
+        if self.overview_only {
+            0
+        } else {
+            (layout::STRIP * self.scale).round() as i32
+        }
     }
     pub fn reserve(&mut self, st: &State, on: bool) {
         if self.overview_only || !on {

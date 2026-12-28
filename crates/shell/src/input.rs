@@ -254,6 +254,7 @@ impl App {
         }
         c.at = self.last;
         let (x, y) = c.at;
+        self.drag_display(util::monitor_at(x, y));
         let glass = |s: &crate::overlay::Overlay| {
             let (x, y) = s.point(x - s.m.x, y - s.m.y);
             s.hit(&self.st, x, y).is_some()

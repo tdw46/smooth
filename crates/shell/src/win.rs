@@ -142,7 +142,7 @@ fn real_window_glides_to_a_zone() {
         let middle = (m.x + m.w / 2, m.y + m.h / 2);
         assert!(wins::landing(h, middle.0, middle.1, Some((false, 60))).is_none());
         let edge = wins::landing(h, m.x + 1, middle.1, Some((false, 60))).unwrap();
-        assert_eq!(edge.zone, Some(smooth_core::layout::Zone::Left));
+        assert_eq!(edge.zone, Some(if m.h > m.w { smooth_core::layout::Zone::Bottom } else { smooth_core::layout::Zone::Left }));
         assert!(wins::move_to(h, &edge));
         assert!(!IsZoomed(w).as_bool());
         let _ = ShowWindow(w, SW_SHOWMINNOACTIVE);
