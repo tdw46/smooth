@@ -463,6 +463,9 @@ impl Tile {
             Some(Self { window, original, frame, minimum })
         }
     }
+    pub fn visible(self) -> Rect {
+        rect(self.original.x + self.frame.x, self.original.y + self.frame.y, self.original.w - self.frame.w, self.original.h - self.frame.h)
+    }
     pub fn destination(self, r: Rect) -> Option<Rect> {
         (r.w >= self.minimum.0 && r.h >= self.minimum.1).then(|| rect(r.x - self.frame.x, r.y - self.frame.y, r.w + self.frame.w, r.h + self.frame.h))
     }

@@ -130,8 +130,26 @@ impl Island {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Space {
+    pub slot: u8,
+    pub name: String,
+    pub quiet: bool,
+    pub items: Vec<Place>,
+    pub links: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub exe: String,
+    pub display: String,
+    pub bounds: [f32; 4],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spaces: Vec<Space>,
     pub general: General,
     pub look: Look,
     pub bar: Bar,
@@ -431,6 +449,7 @@ impl Config {
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
         let mut c = Config {
+            spaces: t.get("spaces").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.clone().try_into().ok()).collect(),
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
@@ -450,6 +469,8 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        let mut slots = std::collections::HashSet::new();
+        self.spaces.retain(|s| (1..=9).contains(&s.slot) && !s.name.trim().is_empty() && s.items.len() <= 9 && s.links.len() <= 9 && slots.insert(s.slot));
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
@@ -513,6 +534,13 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut c = Config::default();
+        c.spaces.push(Space {
+            slot: 9,
+            name: "Create".into(),
+            quiet: true,
+            items: vec![Place { exe: "editor.exe".into(), display: "display".into(), bounds: [0., 0., 0.5, 1.] }],
+            links: vec!["https://example.com".into()],
+        });
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);

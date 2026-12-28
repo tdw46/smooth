@@ -28,7 +28,7 @@ pub struct Room {
 }
 
 impl Room {
-    fn layout(&mut self, windows: &[wins::Win], m: &util::Monitor, work: Rect) -> Vec<(Tile, Rect)> {
+    pub(crate) fn layout(&mut self, windows: &[wins::Win], m: &util::Monitor, work: Rect) -> Vec<(Tile, Rect)> {
         let mut members: Vec<_> = windows.iter().filter(|w| w.monitor == m.id && !w.minimized && Tile::candidate(w.hwnd)).map(|w| (w.hwnd, w.pid)).collect();
         members.sort_unstable();
         if self.members == members && self.work == Some(work) {
@@ -145,12 +145,20 @@ impl Drag {
 
 impl App {
     pub fn schedule_tiles(&mut self) {
-        if self.st.cfg.bar.auto_tile && !self.run.trial && !self.run.hands_off {
+        if !self.st.spaces.busy() && self.st.cfg.bar.auto_tile && !self.run.trial && !self.run.hands_off {
             self.after(Tick::AutoTile, 135);
         }
     }
     pub fn tile_maximized(&mut self, monitor: isize) {
-        if !self.st.cfg.bar.auto_tile || self.run.trial || self.run.hands_off || self.game || self.drag_window.is_some() || self.covered.contains(&monitor) || self.screen(monitor).is_none() {
+        if self.st.spaces.busy()
+            || !self.st.cfg.bar.auto_tile
+            || self.run.trial
+            || self.run.hands_off
+            || self.game
+            || self.drag_window.is_some()
+            || self.covered.contains(&monitor)
+            || self.screen(monitor).is_none()
+        {
             return;
         }
         let list = self.lister.list();
@@ -167,7 +175,7 @@ impl App {
     }
 
     pub fn auto_tile(&mut self) {
-        if !self.st.cfg.bar.auto_tile || self.run.trial || self.run.hands_off || self.game {
+        if self.st.spaces.busy() || !self.st.cfg.bar.auto_tile || self.run.trial || self.run.hands_off || self.game {
             return;
         }
         if self.drag_window.is_some() || pressed() || !matches!(self.grab, crate::input::Grab::None) || !self.glides.is_empty() {
@@ -439,6 +447,7 @@ mod tests {
         assert!(sizes.current(tile.window.h).is_none());
         apply(&batch);
         pair.reverse();
+        apply(&crate::spaces::fixture_recall(&pair, work, &batch));
         assert!(room.layout(&pair, &m, work).is_empty());
         let mut changed = work;
         changed.w -= 61.;

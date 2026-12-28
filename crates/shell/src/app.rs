@@ -59,6 +59,7 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    Recall,
     Glide,
     TitleDrag,
     AutoTile,
@@ -621,6 +622,7 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::TitleDrag => self.title_drag(),
+            Tick::Recall => self.recall_step(),
             Tick::AutoTile => self.auto_tile(),
             Tick::Glide => {
                 let now = Instant::now();
@@ -1302,6 +1304,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.cancel_recall();
         self.stop_drag();
         self.rooms.clear();
         self.schedule_tiles();
@@ -1872,7 +1875,7 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+        self.st.spaces.silenced.is_some() || self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
