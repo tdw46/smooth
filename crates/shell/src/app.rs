@@ -49,6 +49,7 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    ShelfHover,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -692,6 +693,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::ShelfHover => self.reveal_spaces(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
