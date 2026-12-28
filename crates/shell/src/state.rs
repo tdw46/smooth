@@ -51,6 +51,7 @@ pub enum What {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
+    Layouts(isize),
     Main,
     Tray,
     Wifi,
@@ -239,7 +240,7 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
-    TileMaximized,
+    TileWindows(isize, smooth_core::config::Tiling),
     Shelf(crate::shelf::Action),
     Space(crate::spaces::Command),
     Set(Change),
@@ -400,6 +401,7 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    pub displays: Vec<os::util::Monitor>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
@@ -493,6 +495,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            displays: vec![],
             screens: vec![],
             mode: None,
             plans: vec![],

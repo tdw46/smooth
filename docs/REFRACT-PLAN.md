@@ -13,21 +13,22 @@ Drag windows directly. Settings → Bar → Window management contains the switc
 | Drag a title bar | Wait for maximized windows to restore. Check the Windows caption hit and move loop before taking over. Spring toward 78% of the dimensions, subject to minimum size, keeping the grip under the pointer. Resize borders remain native. |
 | Reach the left or right edge, a corner or top center | Spring open a tinted glass half, quarter or fill. Tolerate up to 32 DIP across the seam. Release to land with an 8 DIP gap. A free drop restores the pre-snap dimensions even after consecutive snaps. |
 | Snap on a portrait display | Either side edge selects the upper or lower half by pointer height. The top and bottom edges select the corresponding half. Corners still select quarters. Displays without a dock get a temporary drag surface and use the Windows work area. |
-| Hold Alt while dragging a title bar | Spring into the half under the pointer, or a corner, and fill the remaining slots with visible, resizable windows. Drop to commit. Release Alt before dropping to restore the other windows. Minimized, covered and elevated windows are skipped. |
+| Hold Alt while dragging a title bar | Enter tiling even with edge snapping off. Move across panes to swap. Drop to commit. Esc restores the preview. Include covered and maximized apps on the destination screen, leaving minimized windows alone. |
 | Hold Shift before starting | Keep Windows behavior. Shift during Smooth movement suppresses the target. Esc cancels. |
 | Drag an app preview | Use the same seven zones. Maximized and minimized previews can restore into a zone. Return to the bar to cancel. |
-| Enable automatic tiling | Arrange eligible windows immediately and after membership changes. Keep order stable on focus changes. Disabling leaves existing placements alone. |
+| Quick settings → Tiling | Pick a display and click Desk, Centre and rails, or Rows. Apply once and remember the preset for Alt-drag. Opening and closing apps leaves placements alone. |
+| Resize a shared edge | Drag a native inside border. One spring drives both sides of the joint, constrained by the minimum sizes of all connected windows. |
 
 ### Implementation
 
 - [x] **A · Direct snapping.** [Title drags](../crates/shell/src/arrange.rs) and preview drops share the [glide controller](../crates/shell/src/glide.rs) and [snap zones](../crates/core/src/layout.rs).
-- [x] **B · Solve groups.** The [layout solver](../crates/core/src/arrange.rs) partitions each Smooth display for up to nine restored, resizable windows. Prefer Main + stack for three on landscape screens. Try other layouts when minimum sizes prevent a fit.
-- [x] **C · Automatic tiling.** Off by default. Use window notifications and the existing periodic display check. Skip busy displays and defer during moves. Avoid layout feedback from the compositor's own position changes.
-- [x] **D · Additional states.** With automatic tiling enabled, use Tile now to explicitly include eligible maximized apps on that display. Ordinary tiling skips them. Check caption hits and avoid restoring to a removed display. The native fixture covers custom captions, with simulated monitor changes and scale checks. Physical disconnect testing remains below.
+- [x] **B · Solve groups.** The [layout solver](../crates/core/src/arrange.rs) transposes two through six panes for portrait displays. Larger groups use a balanced grid. Try alternate layouts for minimum-size constraints, then fit as many as possible.
+- [x] **C · On-demand tiling.** Preview placement during Alt-drag or apply once from Quick settings. No background reflow or separate enable switch.
+- [x] **D · Additional states.** Restore eligible maximized peers on demand and put them back on cancellation. Physical disconnect testing remains below.
 - [x] **E · Workspace recall.** Use the existing spring and reduced motion preference to restore Saved Spaces. Verify final placements against native bounds.
 - [ ] **App transitions.** Explore icon-origin launch, minimize, restore and closing visuals where the app supports them. See Reversible app motion below.
 
-**Verification.** Run `cargo +1.98.1 test --locked --profile fast -p smooth-shell native_open_close_and_drag -- --ignored --nocapture` for two cross-process fixtures. Run the same command with `real_window_glides_to_a_zone` for compositor and placement checks, including maximized and minimized preview destinations. Render `--render settings-bar` with optional `tiling` for the switches. Test title bar input separately on a temporary foreground window. Never move personal windows during verification.
+**Verification.** Run `cargo +1.98.1 test --locked --profile fast -p smooth-shell native_open_close_and_drag -- --ignored --nocapture` for two cross-process fixtures. Run the same command with `real_window_glides_to_a_zone` for compositor and placement checks, including maximized and minimized preview destinations. Render `--render layouts` and `--render layouts-portrait` for the selector. Test title bar input separately on a temporary foreground window. Never move personal windows during verification.
 
 ### Motion contract
 
@@ -69,7 +70,7 @@ Smooth’s compositor moves its own visuals. A live [DWM thumbnail](https://lear
 - [ ] **Performance.** Compare idle CPU before and after. Record frame intervals, outstanding requests and settle time for one and four windows at the available refresh rates. Aim for one placement at most per display frame per window, no accumulating requests and zero idle animation ticks. Mark untested hardware explicitly.
 - [x] **Delivery.** Rust 1.98.1 formatting, strict workspace Clippy and 300 automated tests passed. The isolated trial exited normally. Light, dark and Polish settings renders came from the installed executable. Its hash matched the tested release and the previous executable was verified for rollback.
 - [ ] **Live bindings.** Verify actual bindings separately in a controlled normal session. The isolated trial does not take hotkeys.
-- [ ] **Recovery.** Test disabling mid-animation and forced termination of a disposable instance. Verify the existing taskbar recovery path independently. Keep the prior fork executable and config for rollback. `smooth --restore` recovers the native taskbar. Turning off tiling leaves current positions intact. Preserve the sign-in shell.
+- [ ] **Recovery.** Test disabling mid-animation and forced termination of a disposable instance. Verify the existing taskbar recovery path independently. Keep the prior fork executable and config for rollback. `smooth --restore` recovers the native taskbar. Preserve the sign-in shell.
 
 The native two-window fixture checks exact final rectangles after drags, consecutive snaps, tiling and restoring two instances from the same process in reverse enumeration order. Geometry tests cover 0–9 windows, different minimums, top and bottom bars, zero or already-reserved bands, portrait and ultrawide layouts, and scales from 100% through 200%. Motion tests change speed at five timestamps, skip frames, check zero duration, bound outstanding requests and verify exact settling.
 
@@ -87,7 +88,7 @@ Press **Win+Tab** and open **Spaces** below the desktop thumbnails. The [Mission
 
 The diagram shows relative placement on each display. A recall targets the current Windows desktop. Smooth remembers process identity in memory, reuses the same live windows and uses a unique matching executable after a restart. A missing app requires a unique installed shortcut. Launches are sequential with a six-second window discovery limit per app. Two browser windows are safe to reuse while their identities survive. If a match becomes ambiguous, Smooth reports it and leaves the windows alone. Unavailable monitors and incompatible window sizes also count as skipped. Explicit links and folders use the configured Windows handler and have no guaranteed window position.
 
-Slots live in local settings. The saved fields include executable paths, display names, geometry and any destinations you enter in plain text. Do not enter secrets. Smooth never scrapes page addresses, document titles or launch arguments. Quiet mode pauses Smooth notifications until Resume, the next non-quiet recall or app exit. Cancel stops pending recall work and leaves already opened apps running. Automatic tiling stays paused during recall. Closing an app later can trigger normal tiling.
+Slots live in local settings. The saved fields include executable paths, display names, geometry and any destinations you enter in plain text. Do not enter secrets. Smooth never scrapes page addresses, document titles or launch arguments. Quiet mode pauses Smooth notifications until Resume, the next non-quiet recall or app exit. Cancel stops pending recall work and leaves already opened apps running. Layout selection stays paused during recall.
 
 ### Review order
 

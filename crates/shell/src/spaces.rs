@@ -234,7 +234,7 @@ impl App {
                 m.silenced = space.quiet.then_some(slot);
                 m.status = "Opening space…".into();
                 m.pending = Some(self::Recall { space, next: 0, wait: None, failed: 0, ambiguous: 0, expected: vec![], settling: None, focus: wins::foreground() });
-                self.cancel(Tick::AutoTile);
+                self.cancel_layout();
                 self.after(Tick::Recall, 1);
             }
         }
@@ -283,13 +283,6 @@ impl App {
                 self.st.spaces.status = format!("{} placed   ·   {} ambiguous   ·   {} missing or unavailable", placed, job.ambiguous, job.failed);
                 if job.failed + job.ambiguous > 0 && self.panel() != Some(&crate::state::What::Settings(crate::state::Page::Spaces)) {
                     self.say(&job.space.name, &self.st.spaces.status.clone());
-                }
-                if self.st.cfg.bar.auto_tile {
-                    for s in &self.screens {
-                        if let Some(a) = self.space_work(s.m.id) {
-                            self.rooms.entry(s.m.id).or_default().layout(&list, &s.m, a);
-                        }
-                    }
                 }
                 return;
             }

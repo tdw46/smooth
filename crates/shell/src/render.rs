@@ -40,7 +40,11 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
-        st.cfg.bar.auto_tile = has("tiling");
+        if args.first().is_some_and(|a| a == "layouts" || a == "layouts-portrait") {
+            for (id, x, w, h) in [(2, -1080, 1080, 1920), (1, 0, 3440, 1440), (3, 3440, 1080, 1920)] {
+                st.displays.push(smooth_platform::util::Monitor { id, name: String::new(), x, y: 0, w, h, scale: 1., primary: id == 1 });
+            }
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -206,6 +210,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "layouts" => What::Quick(Quick::Layouts(1)),
+        "layouts-portrait" => What::Quick(Quick::Layouts(2)),
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),

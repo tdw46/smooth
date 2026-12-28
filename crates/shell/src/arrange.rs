@@ -3,7 +3,11 @@ use crate::glide::Glide;
 use crate::views::topic;
 use smooth_core::arrange::Layout;
 use smooth_core::config::Edge;
-use smooth_core::layout::Zone;
+use smooth_core::config::Tiling;
+mod divider;
+mod plan;
+use divider::Divider;
+use plan::Plan;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Animated, Motion};
 use smooth_platform::{
@@ -19,51 +23,6 @@ fn down(key: VIRTUAL_KEY) -> bool {
 }
 fn pressed() -> bool {
     down(if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON })
-}
-
-#[derive(Default)]
-pub struct Room {
-    members: Vec<(isize, u32)>,
-    order: Vec<Movable>,
-    work: Option<Rect>,
-}
-
-impl Room {
-    pub(crate) fn layout(&mut self, windows: &[wins::Win], m: &util::Monitor, work: Rect) -> Vec<(Tile, Rect)> {
-        let mut members: Vec<_> = windows.iter().filter(|w| w.monitor == m.id && !w.minimized && Tile::candidate(w.hwnd)).map(|w| (w.hwnd, w.pid)).collect();
-        members.sort_unstable();
-        if self.members == members && self.work == Some(work) {
-            return vec![];
-        }
-        let unchanged_work = self.work == Some(work);
-        self.members = members;
-        self.work = Some(work);
-        let mut ids: Vec<_> = windows.iter().filter(|w| self.members.binary_search(&(w.hwnd, w.pid)).is_ok()).map(|w| w.hwnd).collect();
-        ids.sort_by_key(|h| self.order.iter().position(|w| w.h == *h).unwrap_or(usize::MAX));
-        let mut tiles: Vec<_> = ids.into_iter().filter_map(|h| Tile::capture(h, m.id, m.scale)).take(9).collect();
-        let order: Vec<_> = tiles.iter().map(|t| t.window).collect();
-        let same = order == self.order;
-        self.order = order;
-        if same && unchanged_work {
-            return vec![];
-        }
-        let gap = (8. * m.scale).round();
-        while !tiles.is_empty() {
-            let first = match tiles.len() {
-                3 if work.w > work.h => Layout::Main,
-                2 if work.w < work.h => Layout::Rows,
-                _ => Layout::Grid,
-            };
-            for kind in std::iter::once(first).chain(Layout::ALL.into_iter().filter(|v| *v != first)) {
-                let dest = kind.slots(work, gap, tiles.len());
-                if let Some(batch) = tiles.iter().zip(dest).map(|(&t, r)| Some((t, t.destination(r)?))).collect::<Option<Vec<_>>>() {
-                    return batch;
-                }
-            }
-            tiles.pop();
-        }
-        vec![]
-    }
 }
 
 #[derive(Default)]
@@ -105,52 +64,45 @@ fn seam(m: &util::Monitor, at: (i32, i32)) -> Option<(i32, i32)> {
     (x >= m.x - margin && x <= right + margin && y >= m.y - margin && y <= bottom + margin).then(|| (x.clamp(m.x, right), y.clamp(m.y, bottom)))
 }
 
-struct Adaptive {
+pub struct Adaptive {
     monitor: isize,
-    zone: Zone,
-    peers: Vec<Tile>,
-    count: usize,
+    tiles: Vec<Tile>,
+    plan: Option<Plan>,
+    restored: Vec<wins::Restored>,
+    start: Instant,
 }
 
-fn adaptive_slots(zone: Zone, work: Rect, gap: f32, count: usize) -> Vec<Rect> {
-    use Zone::*;
-    let mut slots = vec![zone.bounds(work, gap)];
-    if count == 0 || zone == Fill {
-        return slots;
+impl Adaptive {
+    fn begin(list: &[wins::Win], m: &util::Monitor, tile: Option<Tile>) -> Self {
+        let mut restored = Vec::new();
+        let mut tiles: Vec<_> = tile.into_iter().collect();
+        for w in list.iter().filter(|w| w.monitor == m.id && !w.minimized && tile.is_none_or(|t| w.hwnd != t.window.h)) {
+            if let Some(t) = Tile::capture(w.hwnd, m.id, m.scale).filter(|t| t.window.native_loop() == Some(false)) {
+                tiles.push(t);
+            } else if let Some(old) = wins::Restored::begin(w.hwnd, w.pid, m.id) {
+                restored.push(old);
+            }
+        }
+        Self { monitor: m.id, tiles, plan: None, restored, start: Instant::now() }
     }
-    let (rest, quarter) = match zone {
-        Left => (Right, None),
-        Right => (Left, None),
-        Top => (Bottom, None),
-        Bottom => (Top, None),
-        TopLeft => (Right, Some(BottomLeft)),
-        TopRight => (Left, Some(BottomRight)),
-        BottomLeft => (Right, Some(TopLeft)),
-        BottomRight => (Left, Some(TopRight)),
-        Fill => unreachable!(),
-    };
-    let extra = quarter.filter(|_| count > 1);
-    let area = rest.bounds(work, gap);
-    slots.extend(Layout::Grid.slots(area.inset(-gap, -gap), gap, count - usize::from(extra.is_some())));
-    if let Some(z) = extra {
-        slots.push(z.bounds(work, gap));
-    }
-    slots
-}
 
-#[test]
-fn adaptive_targets_keep_the_dragged_slot_and_separate_every_peer() {
-    for (w, h) in [(3440., 1440.), (1080., 1920.)] {
-        let r = rect(-w, -300., w, h);
-        for zone in [Zone::Top, Zone::Bottom, Zone::Left, Zone::Right, Zone::TopLeft, Zone::BottomRight] {
-            for count in 0..=8 {
-                let slots = adaptive_slots(zone, r, 8., count);
-                assert_eq!(slots.len(), count + 1);
-                assert_eq!(slots[0], zone.bounds(r, 8.));
-                for (i, a) in slots.iter().enumerate() {
-                    assert!(a.x >= r.x && a.y >= r.y && a.right() <= r.right() && a.bottom() <= r.bottom());
-                    assert!(slots[..i].iter().all(|b| a.right() + 8. <= b.x || b.right() + 8. <= a.x || a.bottom() + 8. <= b.y || b.bottom() + 8. <= a.y));
+    fn ready(&mut self, scale: f32) -> bool {
+        for old in &self.restored {
+            if !self.tiles.iter().any(|t| t.window.same_app(old.window)) {
+                if let Some(t) = Tile::capture(old.window.h, self.monitor, scale).filter(|t| t.window.same_app(old.window)) {
+                    self.tiles.push(t);
+                } else if self.start.elapsed() < Duration::from_millis(180) {
+                    return false;
                 }
+            }
+        }
+        true
+    }
+
+    fn finish(self, keep: bool) {
+        for old in self.restored {
+            if !keep || !self.plan.as_ref().is_some_and(|plan| plan.order.iter().any(|&i| self.tiles[i].window.same_app(old.window))) {
+                old.undo();
             }
         }
     }
@@ -159,6 +111,8 @@ fn adaptive_targets_keep_the_dragged_slot_and_separate_every_peer() {
 pub struct Drag {
     tile: Tile,
     adaptive: Option<Adaptive>,
+    divider: Option<Divider>,
+    alt: bool,
     restore: (f32, f32),
     screen: isize,
     released: Option<((i32, i32), Instant)>,
@@ -176,7 +130,7 @@ impl Drag {
         if tile.window.live_resize() {
             shrink.go(now, 0.78, motion.follow());
         }
-        Self { tile, adaptive: None, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
+        Self { tile, adaptive: None, divider: None, alt: false, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
     }
     fn frame(&self, at: (i32, i32), factor: f32) -> Rect {
         let (w, h) = self.tile.compact(factor);
@@ -199,61 +153,51 @@ impl Drag {
 }
 
 impl App {
-    pub fn schedule_tiles(&mut self) {
-        if !self.st.spaces.busy() && self.st.cfg.bar.auto_tile && !self.run.trial && !self.run.hands_off {
-            self.after(Tick::AutoTile, 135);
-        }
-    }
-    pub fn tile_maximized(&mut self, monitor: isize) {
-        if self.st.spaces.busy()
-            || !self.st.cfg.bar.auto_tile
-            || self.run.trial
-            || self.run.hands_off
-            || self.game
-            || self.drag_window.is_some()
-            || self.covered.contains(&monitor)
-            || self.screen(monitor).is_none()
-        {
+    pub fn choose_layout(&mut self, monitor: isize, kind: Tiling) {
+        if self.st.spaces.busy() || self.run.trial || self.run.hands_off || self.game || self.drag_window.is_some() {
             return;
         }
-        let list = self.lister.list();
-        let local = list.iter().filter(|w| w.monitor == monitor && !w.minimized);
-        let occupied = local.clone().filter(|w| Tile::candidate(w.hwnd)).count();
-        let room = 9usize.saturating_sub(occupied);
-        let restored = local.filter(|w| Tile::restore_maximized(w.hwnd, w.pid)).take(room).count();
-        if restored > 0 {
-            self.rooms.remove(&monitor);
-            self.schedule_tiles();
-        } else {
-            self.say(smooth_core::i18n::tr("Automatic tiling"), smooth_core::i18n::tr("No eligible windows to restore"));
+        let Some(m) = util::monitors().into_iter().find(|s| s.id == monitor) else { return };
+        self.set(|c| c.bar.tiling = kind);
+        self.close(false);
+        self.cancel_layout();
+        self.pending_layout = Some(Adaptive::begin(&self.lister.list(), &m, None));
+        self.apply_layout();
+    }
+
+    pub fn cancel_layout(&mut self) {
+        self.cancel(Tick::ApplyLayout);
+        if let Some(a) = self.pending_layout.take() {
+            a.finish(false);
         }
     }
 
-    pub fn auto_tile(&mut self) {
-        if self.st.spaces.busy() || !self.st.cfg.bar.auto_tile || self.run.trial || self.run.hands_off || self.game {
+    pub fn apply_layout(&mut self) {
+        let Some(mut a) = self.pending_layout.take() else { return };
+        let Some(m) = util::monitors().into_iter().find(|m| m.id == a.monitor) else { return a.finish(false) };
+        let band = self.screen(m.id).map_or(0, |s| s.band_height());
+        let Some(work) = wins::work_area(&m, self.st.cfg.bar.edge == Edge::Top, band) else { return a.finish(false) };
+        if !a.ready(m.scale) {
+            self.pending_layout = Some(a);
+            self.after(Tick::ApplyLayout, 12);
             return;
         }
-        if self.drag_window.is_some() || pressed() || !matches!(self.grab, crate::input::Grab::None) || !self.glides.is_empty() {
-            self.schedule_tiles();
-            return;
-        }
-        let list = self.lister.list();
         let mut motion = self.motion;
         motion.reduced |= !self.st.cfg.bar.spring_snap;
-        let mut batch = vec![];
-        for s in &self.screens {
-            if s.overview_only || self.covered.contains(&s.m.id) {
-                continue;
-            }
-            let Some(work) = wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height()) else { continue };
-            batch.extend(self.rooms.entry(s.m.id).or_default().layout(&list, &s.m, work));
-        }
         let now = Instant::now();
-        for (t, to) in batch {
-            if t.original != to && t.window.bounds() == Some(t.original) && t.window.native_loop() == Some(false) && Glide::place(&mut self.glides, t.window, t.original, to, motion, now) {
-                self.snap_sizes.save(t.window, (t.original.w, t.original.h));
+        a.plan = Plan::new(&a.tiles, work, (8. * m.scale).round(), self.st.cfg.bar.tiling, None);
+        let Some(plan) = &a.plan else {
+            self.say(smooth_core::i18n::tr("Window layouts"), smooth_core::i18n::tr("No resizable windows on this display"));
+            return a.finish(false);
+        };
+        for (t, to) in plan.targets(&a.tiles) {
+            if let Some(from) = t.window.bounds().filter(|_| t.window.native_loop() == Some(false)) {
+                if Glide::place(&mut self.glides, t.window, from, to, motion, now) {
+                    self.snap_sizes.save(t.window, (t.original.w, t.original.h));
+                }
             }
         }
+        a.finish(true);
         if !self.glides.is_empty() {
             self.after(Tick::Glide, 8);
         }
@@ -274,18 +218,10 @@ impl App {
 
     pub fn begin_title_drag(&mut self, h: isize, at: (i32, i32)) {
         self.glides.retain(|g| g.window.h != h);
-        if self.run.trial
-            || self.run.hands_off
-            || !self.st.cfg.bar.title_snap
-            || self.game
-            || self.drag_window.is_some()
-            || self.shown.cargo.is_some()
-            || !pressed()
-            || down(VK_SHIFT)
-            || wins::foreground() != h
-        {
+        if self.run.trial || self.run.hands_off || self.game || self.drag_window.is_some() || self.shown.cargo.is_some() || !pressed() || down(VK_SHIFT) || wins::foreground() != h {
             return;
         }
+        self.cancel_layout();
         let normal = Tile::maximized_size(h);
         self.pulling = Some(Pull { h, at, start: Instant::now(), normal, caption: normal.is_some() && Movable::caption_at(h, at) });
         self.pull_caption();
@@ -313,13 +249,36 @@ impl App {
             return;
         };
         let w = tile.window;
+        let mut divider = None;
         let grip = if w.caption(at) {
             at
         } else if p.caption || (p.at != at && w.caption(p.at)) {
             p.at
+        } else if self.snap_sizes.get(w).is_some() {
+            let mut tiles = vec![tile];
+            tiles.extend(
+                self.lister
+                    .list()
+                    .into_iter()
+                    .filter(|x| x.hwnd != w.h && !x.minimized && x.monitor == display)
+                    .filter_map(|x| Tile::capture(x.hwnd, display, s.m.scale))
+                    .filter(|t| self.snap_sizes.get(t.window).is_some() && t.window.native_loop() == Some(false)),
+            );
+            divider = Divider::find(&tiles, p.at, (8. * s.m.scale).round());
+            if divider.is_none() {
+                return;
+            }
+            p.at
         } else {
             return;
         };
+        if divider.is_none() && !self.st.cfg.bar.title_snap && !down(VK_MENU) {
+            if w.native_loop() == Some(true) {
+                self.pulling = Some(Pull { caption: true, start: Instant::now(), ..p });
+                self.after(Tick::TitleDrag, 16);
+            }
+            return;
+        }
         if !pressed() {
             return;
         }
@@ -331,6 +290,8 @@ impl App {
             return;
         }
         let mut drag = Drag::new(tile, grip, self.motion, Instant::now());
+        drag.divider = divider;
+        drag.alt = down(VK_MENU);
         if let Some(size) = self.snap_sizes.get(w).or(p.normal) {
             drag.restore = size;
         }
@@ -346,56 +307,67 @@ impl App {
     }
 
     fn rollback_layout(&mut self, d: &mut Drag) {
+        if let Some(divider) = d.divider.take() {
+            divider.rollback();
+        }
         let Some(plan) = d.adaptive.take() else { return };
         self.glides.retain(|g| g.window.h != d.tile.window.h);
         let now = Instant::now();
-        for t in plan.peers.iter().take(plan.count) {
+        for t in plan.tiles.iter().skip(1) {
             if let Some(from) = t.window.bounds() {
-                Glide::place(&mut self.glides, t.window, from, t.original, self.motion, now);
+                if plan.restored.iter().any(|old| old.window.same_app(t.window)) {
+                    self.glides.retain(|g| g.window.h != t.window.h);
+                } else if from != t.original || self.glides.iter().any(|g| g.window.h == t.window.h) {
+                    Glide::place(&mut self.glides, t.window, from, t.original, self.motion, now);
+                }
             }
         }
+        plan.finish(false);
         if !self.glides.is_empty() {
             self.after(Tick::Glide, 8);
         }
     }
 
-    fn adapt_drag(&mut self, d: &mut Drag, m: &util::Monitor, work: Rect, zone: Zone, moving: (Movable, Rect)) -> bool {
+    fn adapt_drag(&mut self, d: &mut Drag, m: &util::Monitor, work: Rect, at: (i32, i32)) -> bool {
         if d.adaptive.as_ref().is_some_and(|a| a.monitor != m.id) {
             self.rollback_layout(d);
         }
-        if d.adaptive.as_ref().is_some_and(|a| a.zone == zone) {
-            return true;
-        }
-        let mut plan = d.adaptive.take().unwrap_or_else(|| Adaptive { monitor: m.id, zone, peers: wins::exposed_tiles(m, moving.0.h), count: 0 });
+        let a = d.adaptive.get_or_insert_with(|| Adaptive::begin(&self.lister.list(), m, Some(d.tile)));
         let gap = (8. * m.scale).round();
+        let point = ((at.0 as f32).clamp(work.x + gap, work.right() - gap - 1.), (at.1 as f32).clamp(work.y + gap, work.bottom() - gap - 1.));
+        if let Some(p) = &mut a.plan {
+            if !p.swap(&a.tiles, point, gap) {
+                return true;
+            }
+        } else {
+            if !a.ready(m.scale) {
+                return true;
+            }
+            a.plan = Plan::new(&a.tiles, work, gap, self.st.cfg.bar.tiling, Some(point));
+        }
+        let Some(p) = &a.plan else {
+            self.rollback_layout(d);
+            return false;
+        };
+        let now = Instant::now();
         let mut motion = self.motion;
         motion.reduced |= !self.st.cfg.bar.spring_snap;
-        for count in (0..=plan.peers.len()).rev() {
-            let slots = adaptive_slots(zone, work, gap, count);
-            let Some(goal) = d.tile.destination(slots[0]) else { break };
-            let Some(targets) = plan.peers.iter().zip(&slots[1..]).map(|(t, r)| t.destination(*r)).collect::<Option<Vec<_>>>() else { continue };
-            let now = Instant::now();
-            for (i, t) in plan.peers.iter().take(plan.count.max(count)).enumerate() {
-                if let Some(from) = t.window.bounds() {
-                    Glide::place(&mut self.glides, t.window, from, targets.get(i).copied().unwrap_or(t.original), motion, now);
+        for (t, goal) in p.targets(&a.tiles) {
+            if let Some((w, from)) = t.window.current() {
+                if !self.glides.iter().any(|g| g.window.same_app(w) && g.aims_at(goal)) && (from != goal || self.glides.iter().any(|g| g.window.same_app(w))) {
+                    Glide::place(&mut self.glides, w, from, goal, motion, now);
                 }
             }
-            Glide::place(&mut self.glides, moving.0, moving.1, goal, motion, now);
-            if !self.glides.is_empty() {
-                self.after(Tick::Glide, 8);
-            }
-            plan.count = count;
-            plan.zone = zone;
-            d.adaptive = Some(plan);
-            d.pending = None;
-            return true;
         }
-        d.adaptive = Some(plan);
-        self.rollback_layout(d);
-        false
+        if !self.glides.is_empty() {
+            self.after(Tick::Glide, 8);
+        }
+        d.pending = None;
+        true
     }
 
     pub fn stop_drag(&mut self) {
+        self.cancel_layout();
         self.pulling = None;
         self.cancel(Tick::TitleDrag);
         self.outline(None);
@@ -429,8 +401,22 @@ impl App {
             }
             return;
         }
-        if !native && held {
+        if !native && (held || d.alt || d.divider.is_some()) {
             d.owned = true;
+        }
+        if let Some(divider) = &mut d.divider {
+            let mut motion = self.motion;
+            motion.reduced |= !self.st.cfg.bar.spring_snap;
+            if native && !held && d.released.is_some_and(|(_, t)| now.duration_since(t) > Duration::from_millis(300)) {
+                return;
+            }
+            if native || divider.advance(at, now, motion, !held) {
+                self.drag_window = Some(d);
+                self.after(Tick::TitleDrag, 8);
+            } else {
+                self.after(Tick::Windows, 40);
+            }
+            return;
         }
         let near = self.screen(d.screen).and_then(|s| seam(&s.m, at));
         if near.is_none() {
@@ -440,35 +426,29 @@ impl App {
         let s = self.screen(d.screen);
         let work = s.and_then(|s| wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height()));
         let landing = s.zip(work).filter(|_| !down(VK_SHIFT)).and_then(|(s, r)| d.tile.target(&s.m, r, near.unwrap_or(at)));
-        if !held {
-            if let Some(plan) = d.adaptive.take() {
-                self.snap_sizes.save(w, d.restore);
-                for t in plan.peers.iter().take(plan.count) {
-                    self.snap_sizes.save(t.window, (t.original.w, t.original.h));
-                }
-                self.after(Tick::Windows, 120);
-                return self.outline(None);
-            }
-        }
-        let active = if held && d.owned && !native && down(VK_MENU) && !down(VK_SHIFT) { s.zip(work).map(|(s, work)| (s.m.clone(), work)) } else { None };
+        let active = if d.owned && !native && (d.alt || down(VK_MENU)) && !down(VK_SHIFT) {
+            d.alt = true;
+            s.zip(work).map(|(s, work)| (s.m.clone(), work))
+        } else {
+            None
+        };
         if let Some((monitor, work)) = active {
-            let zone = landing.and_then(|l| l.zone).filter(|z| *z != Zone::Fill).unwrap_or_else(|| {
-                if work.w < work.h {
-                    if (at.1 as f32) < work.cy() {
-                        Zone::Top
-                    } else {
-                        Zone::Bottom
-                    }
-                } else if (at.0 as f32) < work.cx() {
-                    Zone::Left
-                } else {
-                    Zone::Right
-                }
-            });
-            if self.adapt_drag(&mut d, &monitor, work, zone, (w, current)) {
+            if self.adapt_drag(&mut d, &monitor, work, at) {
                 self.outline(None);
-                self.drag_window = Some(d);
-                self.after(Tick::TitleDrag, 8);
+                if held || d.adaptive.as_ref().is_some_and(|a| a.plan.is_none()) {
+                    self.drag_window = Some(d);
+                    self.after(Tick::TitleDrag, 8);
+                } else if let Some(a) = d.adaptive.take() {
+                    self.snap_sizes.save(w, d.restore);
+                    if let Some(plan) = &a.plan {
+                        for &i in &plan.order {
+                            let t = a.tiles[i];
+                            self.snap_sizes.save(t.window, (t.original.w, t.original.h));
+                        }
+                    }
+                    a.finish(true);
+                    self.after(Tick::Windows, 120);
+                }
                 return;
             }
         }
@@ -538,8 +518,11 @@ mod tests {
         let mut pair = list(2);
         let m = util::monitors().remove(0);
         let work = wins::work_area(&m, false, 70).unwrap();
-        let mut room = Room::default();
-        let batch = room.layout(&pair, &m, work);
+        let layout = |windows: &[wins::Win], work| {
+            let tiles: Vec<_> = windows.iter().map(|w| Tile::capture(w.hwnd, m.id, m.scale).unwrap()).collect();
+            Plan::new(&tiles, work, (8. * m.scale).round(), Tiling::Desk, None).unwrap().targets(&tiles)
+        };
+        let batch = layout(&pair, work);
         assert_eq!(batch.len(), 2);
         let (tile, _) = batch[0];
         let at = (tile.original.cx() as i32, tile.original.y as i32 + (18. * m.scale) as i32);
@@ -605,12 +588,48 @@ mod tests {
         sizes.forget(tile.window.h);
         assert!(sizes.current(tile.window.h).is_none());
         apply(&batch);
+        let before = layout(&pair, work);
+        let participants = [before[0].0, before[1].0];
+        let seen = participants[0].visible();
+        let edge = (seen.right() as i32, seen.cy() as i32);
+        let mut divider = Divider::find(&participants, edge, (8. * m.scale).round()).unwrap();
+        let started = Instant::now();
+        let mut samples = Vec::new();
+        while divider.advance((edge.0 + 90, edge.1), Instant::now(), Motion::default(), true) {
+            assert!(started.elapsed() < Duration::from_secs(3));
+            samples.push(participants[0].window.bounds().unwrap().w);
+            std::thread::sleep(Duration::from_millis(9));
+        }
+        samples.dedup();
+        assert!(samples.len() > 3);
+        for (i, t) in participants.iter().enumerate() {
+            let mut expected = t.original;
+            if i == 0 {
+                expected.w += 90.;
+            } else {
+                expected.x += 90.;
+                expected.w -= 90.;
+            }
+            assert_eq!(t.window.bounds(), Some(expected));
+        }
+        println!("{} distinct shared divider positions", samples.len());
+        divider.rollback();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while participants.iter().any(|t| t.window.bounds() != Some(t.original)) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
         pair.reverse();
+        for (tile, expected) in layout(&pair, work) {
+            assert_eq!(tile.original, expected, "tile {tile:?} in {work:?}");
+        }
         apply(&crate::spaces::fixture_recall(&pair, work, &batch));
-        assert!(room.layout(&pair, &m, work).is_empty());
+        for (t, _) in &batch {
+            assert_eq!(t.window.bounds(), Some(t.original));
+        }
         let mut changed = work;
         changed.w -= 61.;
-        assert_eq!(room.layout(&pair, &m, changed).len(), 2);
+        assert_eq!(layout(&pair, changed).len(), 2);
         for scale in [1., 1.25, 1.5, 2.] {
             let simulated = util::Monitor { scale, x: -1350, w: 1350, y: -125, h: 2400, id: 9, primary: false, name: String::new() };
             let threshold = (scale * 32.).round() as i32;
@@ -618,7 +637,7 @@ mod tests {
             assert!(seam(&simulated, (-1351 - threshold, 300)).is_none());
         }
         wins::close(batch[1].0.window.h);
-        let one = room.layout(&list(1), &m, work);
+        let one = layout(&list(1), work);
         assert_eq!(one.len(), 1);
         assert!(one[0].1.w > batch[0].1.w);
         apply(&one);

@@ -415,7 +415,7 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::TileMaximized => self.tile_maximized(at.monitor),
+            Act::TileWindows(m, kind) => self.choose_layout(m, kind),
             Act::Shelf(cmd) => self.shelf_action(cmd),
             Act::Space(cmd) => self.space_action(cmd),
             Act::Set(f) => self.set(|c| f(c)),
