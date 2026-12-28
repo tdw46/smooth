@@ -1597,7 +1597,10 @@ mod tests {
         st.shelf = Default::default();
         st.cfg.spaces.clear();
         overlay.refresh(&st, motion, &shown, crate::views::topic::VIEW).unwrap();
-        assert_eq!(overlay.thumbs.travel(&[(h, rect(180., 80., 640., 420.))], motion.overview().unwrap(), Travel::Open).unwrap(), 1);
+        let copies: Vec<_> = overlay.wanted_pictures().into_iter().filter(|p| p.0 == h).collect();
+        assert_eq!(copies.len(), 2);
+        assert!(copies[0].1.bottom() < copies[1].1.y);
+        assert_eq!(overlay.thumbs.travel(&[(h, rect(180., 80., 640., 420.))], motion.overview().unwrap(), Travel::Open).unwrap(), 2);
         overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
         assert!(overlay.sheet.is_none());
         assert!(overlay.returning.is_some());
