@@ -482,8 +482,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let custom = st.cfg.bar.icons.get(&t.id);
-            let companion = crate::is_files;
-            let draw = if custom.is_none() && (companion(&t.id) || st.app(&t.id).is_some_and(|a| companion(&a.target))) {
+            let draw = if custom.is_none() && st.files_app(&t.id) {
                 Drawn::Folder(c.accent)
             } else {
                 match ui.st.icon(custom.unwrap_or(&t.id)) {

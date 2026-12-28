@@ -583,6 +583,9 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    pub fn files_app(&self, id: &str) -> bool {
+        crate::is_files(id) || self.app(id).is_some_and(|app| crate::is_files(&app.target))
+    }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
