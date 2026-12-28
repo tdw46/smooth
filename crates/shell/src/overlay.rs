@@ -19,7 +19,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
-use smooth_platform::wins::Landing;
+use smooth_platform::wins::{DockWindow, Landing};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -142,6 +142,12 @@ pub enum Slot {
     Bar(Island),
 }
 
+struct DockFlight {
+    restore: Option<DockWindow>,
+    handoff: Instant,
+    end: Instant,
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub overview_only: bool,
@@ -169,6 +175,7 @@ pub struct Overlay {
     started: Option<Instant>,
     transit: Option<crate::desktops::Transfer>,
     returning: Option<Instant>,
+    dock: Option<DockFlight>,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
@@ -257,6 +264,7 @@ impl Overlay {
             started: None,
             transit: None,
             returning: None,
+            dock: None,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
@@ -382,6 +390,9 @@ impl Overlay {
         let was_overview = self.sheet.as_ref().is_some_and(|s| s.what == What::Overview);
         let start = overview && !was_overview;
         let end = !overview && was_overview;
+        if (overview || panel.is_some() || shown.cargo.is_some()) && self.dock.take().is_some() {
+            self.thumbs.clear();
+        }
         if (overview || panel.is_some()) && self.returning.take().is_some() {
             self.thumbs.clear();
         }
@@ -569,11 +580,34 @@ impl Overlay {
         }
         if overview || end {
             self.overview(st, motion, start, end, panel.is_some())?;
-        } else if self.cargo.is_none() && self.returning.is_none() {
+        } else if self.cargo.is_none() && self.returning.is_none() && self.dock.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
         Ok(())
+    }
+
+    pub fn dock_window(&mut self, h: isize, icon: Rect, motion: Motion, restore: bool) -> bool {
+        let Some(spring) = (if restore { motion.follow() } else { motion.sink() }) else { return false };
+        if self.overview_only || self.side != Side::Here || self.returning.is_some() || self.cargo.is_some() || self.transit.is_some() {
+            return false;
+        }
+        let Some(window) = DockWindow::capture(h, restore) else { return false };
+        let frame = window.frame.offset(-self.m.x as f32, -self.m.y as f32);
+        if !rect(0., 0., self.m.w as f32, self.m.h as f32).contains(frame.cx(), frame.cy()) {
+            return false;
+        }
+        self.dock = None;
+        self.thumbs_at = None;
+        self.thumbs_for.clear();
+        if !self.thumbs.dock(h, frame, px(icon, self.scale), spring, restore) {
+            return false;
+        }
+        let now = Instant::now();
+        let end = now + Duration::from_secs_f32(spring.settle(0.0005));
+        let handoff = now + Duration::from_secs_f32(if spring.zeta < 1. { 4.1 } else { 6. } / spring.omega);
+        self.dock = Some(DockFlight { restore: restore.then_some(window), handoff, end });
+        true
     }
 
     fn backdrop(&mut self, st: &State, motion: Motion) -> Result<()> {
@@ -1210,6 +1244,21 @@ impl Overlay {
                 soon(o.tick(f, now));
             }
         }
+        if let Some(flight) = &mut self.dock {
+            if now >= flight.handoff {
+                if flight.restore.take().is_some_and(|w| !w.restore()) {
+                    flight.end = now;
+                }
+            } else if flight.restore.is_some() {
+                soon(Some(flight.handoff));
+            }
+            if now >= flight.end {
+                self.dock = None;
+                self.thumbs.clear();
+            } else {
+                soon(Some(flight.end));
+            }
+        }
         let mut tip_finished = false;
         if self.returning.is_some_and(|t| now >= t) {
             self.thumbs.clear();
@@ -1507,6 +1556,61 @@ mod tests {
         overlay.refresh(&st, still, &Shown::default(), u32::MAX).unwrap();
         assert!(overlay.returning.is_none());
         win::destroy(h);
+    }
+    #[test]
+    #[ignore = "shows a temporary window and changes focus"]
+    fn native_dock_round_trip() {
+        use smooth_platform::{util, wins};
+        use windows::core::w;
+        use windows::Win32::System::WinRT::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+        };
+        win::register().unwrap();
+        let m = util::monitors().into_iter().find(|m| m.primary).unwrap();
+        let gfx = Gfx::new().unwrap();
+        let st = crate::render::demo(true, None, None);
+        let motion = Motion::default();
+        let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
+        let icon = rect(overlay.ctx.w * 0.52, overlay.ctx.h - 54., 38., 34.);
+        let sample = unsafe { CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Smooth dock preview"), WS_OVERLAPPEDWINDOW, m.w / 2 - 240, m.h / 2 - 160, 480, 320, None, None, None, None).unwrap() };
+        let h = util::id(sample);
+        win::visible(h, true);
+        wins::front(h);
+        win::visible(overlay.show, true);
+        win::raise(overlay.show);
+        let pump = |overlay: &mut Overlay| unsafe {
+            let mut msg = MSG::default();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                overlay.tick(Instant::now());
+                if overlay.dock.is_none() {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        pump(&mut overlay);
+        let before = DockWindow::capture(h, false).unwrap().frame;
+        assert!(!overlay.dock_window(h, icon, Motion { reduced: true, ..motion }, false));
+        assert!(!overlay.dock_window(0, icon, motion, true));
+        assert!(overlay.dock_window(h, icon, motion, false));
+        wins::minimize(h);
+        pump(&mut overlay);
+        assert!(unsafe { IsIconic(sample) }.as_bool());
+        assert!(overlay.dock_window(h, icon, motion, true));
+        pump(&mut overlay);
+        assert_eq!(DockWindow::capture(h, false).unwrap().frame, before);
+        assert!(overlay.dock_window(h, icon, motion, false));
+        win::destroy(h);
+        overlay.tick(Instant::now() + Duration::from_secs(1));
+        assert!(overlay.dock.is_none());
     }
     #[test]
     #[ignore = "requires a signed-in Windows desktop"]

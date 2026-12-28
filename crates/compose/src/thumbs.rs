@@ -121,6 +121,12 @@ pub enum Travel {
     Return(f32),
     Depart(f32, f32),
     Arrive(f32),
+    Dock { icon: Rect, restore: bool },
+}
+
+fn dock_point(window: Rect, scale: f32, icon: Rect) -> (f32, f32, f32) {
+    let k = (icon.w / window.w).min(icon.h / window.h).min(1.) * 0.22;
+    (scale * k, icon.cx() - window.w * k * 0.5, icon.cy() - window.h * k * 0.5)
 }
 
 type Movement<'a> = (&'a [(isize, Rect)], smooth_motion::Spring, Travel);
@@ -162,6 +168,15 @@ impl Thumbs {
                     Travel::Depart(x, t) => {
                         let at = if original.is_some() { interpolate(t) } else { interpolate(1.) };
                         (at, shifted(at, -x), Some((1., 0.)))
+                    }
+                    Travel::Dock { icon, restore } => {
+                        let full = (pic.k, current.x, current.y);
+                        let small = dock_point(current, pic.k, icon);
+                        if restore {
+                            (small, full, Some((0., 1.)))
+                        } else {
+                            (full, small, None)
+                        }
                     }
                     Travel::Arrive(x) => (shifted(interpolate(1.), x), interpolate(1.), Some((0., 1.))),
                 };
@@ -235,6 +250,19 @@ impl Thumbs {
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
         self.present(list, radius, None);
     }
+    pub fn dock(&mut self, source: isize, window: Rect, icon: Rect, spring: smooth_motion::Spring, restore: bool) -> bool {
+        self.clear();
+        let list = [(source, window)];
+        self.apply(&list, 8., true);
+        if self.travel(&list, spring, Travel::Dock { icon, restore }) == Ok(1) {
+            self.wanted.extend_from_slice(&list);
+            true
+        } else {
+            self.clear();
+            false
+        }
+    }
+
     pub fn show_moving(&mut self, list: &[(isize, Rect)], radius: f32, origins: &[(isize, Rect)], spring: smooth_motion::Spring, way: Travel) {
         self.present(list, radius, Some((origins, spring, way)));
     }
@@ -429,6 +457,17 @@ impl Drop for Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dock_point_centres_any_window_on_the_clicked_icon() {
+        for window in [rect(0., 0., 3440., 1440.), rect(-42., 150., 540., 970.)] {
+            for icon in [rect(180., 9., 38., 34.), rect(2440., 1360., 57., 51.)] {
+                let (k, x, y) = dock_point(window, 0.75, icon);
+                assert!((x + window.w * k / 1.5 - icon.cx()).abs() < 0.001);
+                assert!((y + window.h * k / 1.5 - icon.cy()).abs() < 0.001);
+                assert!(k > 0. && k < 0.1);
+            }
+        }
+    }
 
     #[test]
     fn overview_stacks_by_native_depth_even_when_reusing_previews() {
