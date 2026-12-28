@@ -1712,6 +1712,38 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a signed-in Windows desktop"]
+    fn native_pill_controls() {
+        use windows::Win32::System::WinRT::*;
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+        };
+        win::register().unwrap();
+        let m = smooth_platform::util::monitors().remove(0);
+        let gfx = Gfx::new().unwrap();
+        let mut st = crate::render::demo(true, None, None);
+        st.code = None;
+        let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
+        let motion = Motion::default();
+        overlay.restyle(&st, motion, false, None).unwrap();
+        for action in [Slide::Volume, Slide::Seek] {
+            st.volume_held = action == Slide::Volume;
+            overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+            let page = &overlay.surface(Slot::Bar(Island::Pill)).unwrap().page;
+            let r = page.out.spots.iter().find(|s| matches!(&s.act, Act::Slide(slide) if *slide == action)).unwrap().r;
+            for f in [0.01, 0.5, 0.99] {
+                let hit = page.hit(r.x + f * r.w, r.cy()).unwrap();
+                assert!(matches!(&page.spot(hit).unwrap().act, Act::Slide(s) if *s == action));
+            }
+            assert!(matches!(page.spot(page.hit(15., r.cy()).unwrap()).unwrap().act, Act::Toggle(What::Home)));
+        }
+        st.track.as_mut().unwrap().can_seek = false;
+        overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+        assert!(!overlay.surface(Slot::Bar(Island::Pill)).unwrap().page.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::Seek))));
+    }
+
+    #[test]
     #[ignore = "requires a signed-in Windows desktop and shared DWM thumbnails"]
     fn native_mission_spread() {
         use smooth_platform::util;
