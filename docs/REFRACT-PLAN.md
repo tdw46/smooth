@@ -12,13 +12,15 @@ Drag windows directly. Settings → Bar → Window management contains the switc
 | --- | --- |
 | Drag a title bar | Wait for maximized windows to restore. Check the Windows caption hit and move loop before taking over. Spring toward 78% of the dimensions, subject to minimum size, keeping the grip under the pointer. Resize borders remain native. |
 | Reach the left or right edge, a corner or top center | Spring open a tinted glass half, quarter or fill. Tolerate up to 32 DIP across the seam. Release to land with an 8 DIP gap. A free drop restores the pre-snap dimensions even after consecutive snaps. |
+| Snap on a portrait display | Either side edge selects the upper or lower half by pointer height. The top and bottom edges select the corresponding half. Corners still select quarters. Displays without a dock get a temporary drag surface and use the Windows work area. |
+| Hold Alt while dragging a title bar | Spring into the half under the pointer, or a corner, and fill the remaining slots with visible, resizable windows. Drop to commit. Release Alt before dropping to restore the other windows. Minimized, covered and elevated windows are skipped. |
 | Hold Shift before starting | Keep Windows behavior. Shift during Smooth movement suppresses the target. Esc cancels. |
 | Drag an app preview | Use the same seven zones. Maximized and minimized previews can restore into a zone. Return to the bar to cancel. |
 | Enable automatic tiling | Arrange eligible windows immediately and after membership changes. Keep order stable on focus changes. Disabling leaves existing placements alone. |
 
 ### Implementation
 
-- [x] **A · Direct snapping.** [Title drags](../crates/shell/src/arrange.rs) and preview drops share the [glide controller](../crates/shell/src/glide.rs) and [seven zones](../crates/core/src/layout.rs).
+- [x] **A · Direct snapping.** [Title drags](../crates/shell/src/arrange.rs) and preview drops share the [glide controller](../crates/shell/src/glide.rs) and [snap zones](../crates/core/src/layout.rs).
 - [x] **B · Solve groups.** The [layout solver](../crates/core/src/arrange.rs) partitions each Smooth display for up to nine restored, resizable windows. Prefer Main + stack for three on landscape screens. Try other layouts when minimum sizes prevent a fit.
 - [x] **C · Automatic tiling.** Off by default. Use window notifications and the existing periodic display check. Skip busy displays and defer during moves. Avoid layout feedback from the compositor's own position changes.
 - [x] **D · Additional states.** With automatic tiling enabled, use Tile now to explicitly include eligible maximized apps on that display. Ordinary tiling skips them. Check caption hits and avoid restoring to a removed display. The native fixture covers custom captions, with simulated monitor changes and scale checks. Physical disconnect testing remains below.

@@ -617,6 +617,65 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+fn exposed(frame: Rect, cover: &[Rect]) -> bool {
+    let mut visible = 0;
+    for y in 0..5 {
+        for x in 0..5 {
+            let p = (frame.x + frame.w * (x as f32 + 0.5) / 5., frame.y + frame.h * (y as f32 + 0.5) / 5.);
+            if !cover.iter().any(|r| r.contains(p.0, p.1)) {
+                visible += 1;
+                if visible >= 5 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn exposed_tiles(m: &crate::util::Monitor, skip: isize) -> Vec<Tile> {
+    unsafe extern "system" fn frames(w: HWND, data: LPARAM) -> BOOL {
+        unsafe {
+            let (monitor, skip, found) = &mut *(data.0 as *mut (isize, isize, Vec<(isize, Rect)>));
+            if id(w) != *skip && !IsIconic(w).as_bool() && on_taskbar(w, false) {
+                let mut bounds = RECT::default();
+                if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut bounds as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
+                    let local = id_of(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)) == *monitor;
+                    found.push((if local { id(w) } else { 0 }, from(bounds)));
+                }
+            }
+        }
+        true.into()
+    }
+    let mut data = (m.id, skip, Vec::<(isize, Rect)>::new());
+    unsafe {
+        let _ = EnumWindows(Some(frames), LPARAM(&mut data as *mut _ as isize));
+    }
+    let mut cover = Vec::new();
+    let mut tiles = Vec::new();
+    for (h, r) in data.2 {
+        let shown = h != 0 && exposed(r, &cover);
+        cover.push(r);
+        if shown {
+            if let Some(t) = Tile::capture(h, m.id, m.scale).filter(|t| t.window.native_loop() == Some(false)) {
+                tiles.push(t);
+                if tiles.len() == 8 {
+                    break;
+                }
+            }
+        }
+    }
+    tiles
+}
+
+#[test]
+fn adaptive_windows_need_visible_surface() {
+    let a = rect(0., 0., 100., 100.);
+    assert!(exposed(a, &[]));
+    assert!(!exposed(a, &[rect(0., 0., 50., 100.), rect(50., 0., 50., 100.)]));
+    assert!(exposed(a, &[rect(0., 0., 70., 100.)]));
+}
+
 pub struct DockWindow {
     pub h: isize,
     pub frame: Rect,

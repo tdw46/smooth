@@ -3,6 +3,7 @@ use crate::glide::Glide;
 use crate::views::topic;
 use smooth_core::arrange::Layout;
 use smooth_core::config::Edge;
+use smooth_core::layout::Zone;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Animated, Motion};
 use smooth_platform::{
@@ -104,8 +105,60 @@ fn seam(m: &util::Monitor, at: (i32, i32)) -> Option<(i32, i32)> {
     (x >= m.x - margin && x <= right + margin && y >= m.y - margin && y <= bottom + margin).then(|| (x.clamp(m.x, right), y.clamp(m.y, bottom)))
 }
 
+struct Adaptive {
+    monitor: isize,
+    zone: Zone,
+    peers: Vec<Tile>,
+    count: usize,
+}
+
+fn adaptive_slots(zone: Zone, work: Rect, gap: f32, count: usize) -> Vec<Rect> {
+    use Zone::*;
+    let mut slots = vec![zone.bounds(work, gap)];
+    if count == 0 || zone == Fill {
+        return slots;
+    }
+    let (rest, quarter) = match zone {
+        Left => (Right, None),
+        Right => (Left, None),
+        Top => (Bottom, None),
+        Bottom => (Top, None),
+        TopLeft => (Right, Some(BottomLeft)),
+        TopRight => (Left, Some(BottomRight)),
+        BottomLeft => (Right, Some(TopLeft)),
+        BottomRight => (Left, Some(TopRight)),
+        Fill => unreachable!(),
+    };
+    let extra = quarter.filter(|_| count > 1);
+    let area = rest.bounds(work, gap);
+    slots.extend(Layout::Grid.slots(area.inset(-gap, -gap), gap, count - usize::from(extra.is_some())));
+    if let Some(z) = extra {
+        slots.push(z.bounds(work, gap));
+    }
+    slots
+}
+
+#[test]
+fn adaptive_targets_keep_the_dragged_slot_and_separate_every_peer() {
+    for (w, h) in [(3440., 1440.), (1080., 1920.)] {
+        let r = rect(-w, -300., w, h);
+        for zone in [Zone::Top, Zone::Bottom, Zone::Left, Zone::Right, Zone::TopLeft, Zone::BottomRight] {
+            for count in 0..=8 {
+                let slots = adaptive_slots(zone, r, 8., count);
+                assert_eq!(slots.len(), count + 1);
+                assert_eq!(slots[0], zone.bounds(r, 8.));
+                for (i, a) in slots.iter().enumerate() {
+                    assert!(a.x >= r.x && a.y >= r.y && a.right() <= r.right() && a.bottom() <= r.bottom());
+                    assert!(slots[..i].iter().all(|b| a.right() + 8. <= b.x || b.right() + 8. <= a.x || a.bottom() + 8. <= b.y || b.bottom() + 8. <= a.y));
+                }
+            }
+        }
+    }
+}
+
 pub struct Drag {
     tile: Tile,
+    adaptive: Option<Adaptive>,
     restore: (f32, f32),
     screen: isize,
     released: Option<((i32, i32), Instant)>,
@@ -121,7 +174,7 @@ impl Drag {
         let hold = (((at.0 as f32 - r.x) / r.w).clamp(0., 1.), (at.1 as f32 - r.y).clamp(0., r.h));
         let mut shrink = Animated::new(1.);
         shrink.go(now, 0.78, motion.follow());
-        Self { tile, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
+        Self { tile, adaptive: None, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
     }
     fn frame(&self, at: (i32, i32), factor: f32) -> Rect {
         let (w, h) = self.tile.compact(factor);
@@ -290,11 +343,62 @@ impl App {
         }
     }
 
+    fn rollback_layout(&mut self, d: &mut Drag) {
+        let Some(plan) = d.adaptive.take() else { return };
+        self.glides.retain(|g| g.window.h != d.tile.window.h);
+        let now = Instant::now();
+        for t in plan.peers.iter().take(plan.count) {
+            if let Some(from) = t.window.bounds() {
+                Glide::place(&mut self.glides, t.window, from, t.original, self.motion, now);
+            }
+        }
+        if !self.glides.is_empty() {
+            self.after(Tick::Glide, 8);
+        }
+    }
+
+    fn adapt_drag(&mut self, d: &mut Drag, m: &util::Monitor, work: Rect, zone: Zone, moving: (Movable, Rect)) -> bool {
+        if d.adaptive.as_ref().is_some_and(|a| a.monitor != m.id) {
+            self.rollback_layout(d);
+        }
+        if d.adaptive.as_ref().is_some_and(|a| a.zone == zone) {
+            return true;
+        }
+        let mut plan = d.adaptive.take().unwrap_or_else(|| Adaptive { monitor: m.id, zone, peers: wins::exposed_tiles(m, moving.0.h), count: 0 });
+        let gap = (8. * m.scale).round();
+        let mut motion = self.motion;
+        motion.reduced |= !self.st.cfg.bar.spring_snap;
+        for count in (0..=plan.peers.len()).rev() {
+            let slots = adaptive_slots(zone, work, gap, count);
+            let Some(goal) = d.tile.destination(slots[0]) else { break };
+            let Some(targets) = plan.peers.iter().zip(&slots[1..]).map(|(t, r)| t.destination(*r)).collect::<Option<Vec<_>>>() else { continue };
+            let now = Instant::now();
+            for (i, t) in plan.peers.iter().take(plan.count.max(count)).enumerate() {
+                if let Some(from) = t.window.bounds() {
+                    Glide::place(&mut self.glides, t.window, from, targets.get(i).copied().unwrap_or(t.original), motion, now);
+                }
+            }
+            Glide::place(&mut self.glides, moving.0, moving.1, goal, motion, now);
+            if !self.glides.is_empty() {
+                self.after(Tick::Glide, 8);
+            }
+            plan.count = count;
+            plan.zone = zone;
+            d.adaptive = Some(plan);
+            d.pending = None;
+            return true;
+        }
+        d.adaptive = Some(plan);
+        self.rollback_layout(d);
+        false
+    }
+
     pub fn stop_drag(&mut self) {
         self.pulling = None;
         self.cancel(Tick::TitleDrag);
         self.outline(None);
-        if let Some(d) = self.drag_window.take().filter(|d| d.owned) {
+        if let Some(mut d) = self.drag_window.take().filter(|d| d.owned) {
+            self.rollback_layout(&mut d);
             if let Some((w, r)) = d.tile.window.current().filter(|_| util::monitors().iter().any(|m| m.id == d.tile.window.monitor())) {
                 w.step(r, d.tile.original);
             }
@@ -307,12 +411,16 @@ impl App {
         }
         let Some(mut d) = self.drag_window.take() else { return };
         let now = Instant::now();
-        let Some((w, current)) = d.tile.window.current() else { return self.outline(None) };
+        let Some((w, current)) = d.tile.window.current() else {
+            self.rollback_layout(&mut d);
+            return self.outline(None);
+        };
         let held = pressed() && d.released.is_none();
         let at = if held { util::cursor() } else { d.released.get_or_insert_with(|| (util::cursor(), now)).0 };
         let cancel = down(VK_ESCAPE) || wins::foreground() != w.h || self.game;
         let native = w.native_loop() != Some(false);
         if cancel {
+            self.rollback_layout(&mut d);
             self.outline(None);
             if d.owned {
                 w.step(current, d.tile.original);
@@ -330,6 +438,39 @@ impl App {
         let s = self.screen(d.screen);
         let work = s.and_then(|s| wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height()));
         let landing = s.zip(work).filter(|_| !down(VK_SHIFT)).and_then(|(s, r)| d.tile.target(&s.m, r, near.unwrap_or(at)));
+        if !held {
+            if let Some(plan) = d.adaptive.take() {
+                self.snap_sizes.save(w, d.restore);
+                for t in plan.peers.iter().take(plan.count) {
+                    self.snap_sizes.save(t.window, (t.original.w, t.original.h));
+                }
+                self.after(Tick::Windows, 120);
+                return self.outline(None);
+            }
+        }
+        let active = if held && d.owned && !native && down(VK_MENU) && !down(VK_SHIFT) { s.zip(work).map(|(s, work)| (s.m.clone(), work)) } else { None };
+        if let Some((monitor, work)) = active {
+            let zone = landing.and_then(|l| l.zone).filter(|z| *z != Zone::Fill).unwrap_or_else(|| {
+                if work.w < work.h {
+                    if (at.1 as f32) < work.cy() {
+                        Zone::Top
+                    } else {
+                        Zone::Bottom
+                    }
+                } else if (at.0 as f32) < work.cx() {
+                    Zone::Left
+                } else {
+                    Zone::Right
+                }
+            });
+            if self.adapt_drag(&mut d, &monitor, work, zone, (w, current)) {
+                self.outline(None);
+                self.drag_window = Some(d);
+                self.after(Tick::TitleDrag, 8);
+                return;
+            }
+        }
+        self.rollback_layout(&mut d);
         if held {
             if d.owned && !native {
                 d.move_frame(w, current, at, now);
