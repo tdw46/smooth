@@ -459,6 +459,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
 
+pub fn mission_backdrop(host: isize, showing: bool) {
+    unsafe {
+        let key = w!("SmoothMissionBackdrop");
+        if showing {
+            let _ = SetPropW(hwnd(host), key, Some(HANDLE(1 as _)));
+        } else {
+            let _ = RemovePropW(hwnd(host), key);
+        }
+    }
+}
+
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;

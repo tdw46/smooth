@@ -166,6 +166,7 @@ pub struct App {
     pub link: Link,
     rx: Receiver<Msg>,
     host: isize,
+    mission_backdrop: bool,
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
@@ -294,6 +295,7 @@ impl App {
             link,
             rx,
             host,
+            mission_backdrop: false,
             to,
             screens: vec![],
             shown: Shown::default(),
@@ -460,11 +462,19 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        if self.mission_backdrop && self.panel() != Some(&What::Overview) && !self.screens.iter().any(|s| s.returning_until().is_some()) {
+            win::mission_backdrop(self.host, false);
+            self.mission_backdrop = false;
+        }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
     fn refresh(&mut self, dirty: u32) {
         let overview = self.panel() == Some(&What::Overview);
+        if overview && !self.run.trial && !self.mission_backdrop {
+            win::mission_backdrop(self.host, true);
+            self.mission_backdrop = true;
+        }
         if overview != self.screens.iter().any(|s| s.surface(Slot::Sheet).is_some_and(|p| p.what == What::Overview)) {
             let data = &mut self.st.mission.data;
             data.frames = wins::overview_frames()
