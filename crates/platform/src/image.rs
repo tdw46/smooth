@@ -99,21 +99,25 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
 }
 /// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
+    load_with_size(path, max).map(|(p, _)| p)
+}
+
+pub fn load_with_size(path: &str, max: u32) -> Result<(Pixels, (u32, u32))> {
     unsafe {
         let f = wic()?;
         let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
         // Icon files hold several sizes; take the biggest.
-        let mut best: Option<(u32, IWICBitmapFrameDecode)> = None;
+        let mut best: Option<(u32, u32, IWICBitmapFrameDecode)> = None;
         for i in 0..d.GetFrameCount()?.min(16) {
             let fr = d.GetFrame(i)?;
             let (mut w, mut h) = (0, 0);
             fr.GetSize(&mut w, &mut h)?;
             if best.as_ref().is_none_or(|b| w > b.0) {
-                best = Some((w, fr));
+                best = Some((w, h, fr));
             }
         }
-        let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        let (w, h, fr) = best.ok_or(Error::from(E_FAIL))?;
+        Ok((copy_out(&f, &fr.cast()?, max)?, (w, h)))
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
