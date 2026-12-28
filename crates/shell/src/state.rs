@@ -132,6 +132,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    IslandBlur,
+    IslandShadow,
     IconSize,
 }
 

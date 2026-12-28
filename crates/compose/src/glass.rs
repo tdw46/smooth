@@ -34,7 +34,21 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
+    Liquid(CompositionBrush),
     Solid,
+}
+
+impl Backdrop {
+    pub fn liquid(gfx: &Rc<Gfx>, sigma: f32, dark: bool) -> Result<Self> {
+        let c = &gfx.compositor;
+        let host = c.CreateHostBackdropBrush()?;
+        let src = CompositionEffectSourceParameter::Create(h!("islands"))?.cast::<IGraphicsEffectSource>()?;
+        let src = if sigma > 0. { Effect::blur(src, sigma.min(64.)).cast::<IGraphicsEffectSource>()? } else { src };
+        let vivid = Effect::saturation(src, if dark { 1.42 } else { 1.25 });
+        let brush = c.CreateEffectFactory(&vivid)?.CreateBrush()?;
+        brush.SetSourceParameter(h!("islands"), &host)?;
+        Ok(Self::Liquid(brush.cast()?))
+    }
 }
 
 pub struct GlassStyle {
@@ -216,7 +230,7 @@ impl Glass {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Wallpaper(b) | Backdrop::Liquid(b) => self.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
@@ -250,8 +264,15 @@ impl Glass {
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        if matches!(s.backdrop, Backdrop::Liquid(_)) {
+            let light = Color::WHITE.mix(p.accent, 0.12);
+            for (stop, a) in [(0., 0.32), (0.12, 0.10), (0.48, 0.025), (0.87, 0.055), (1., 0.18)] {
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(stop, ui_color(light.alpha(a)))?)?;
+            }
+        } else {
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        }
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
         self.shadow.SetBrush(&s.shadow)?;

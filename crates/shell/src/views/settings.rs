@@ -233,6 +233,19 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            l.toggle("Liquid Glass islands", "Live frost and rim highlights on the bar. Solid mode keeps islands opaque.", cfg.look.island_liquid, |c| {
+                c.look.island_liquid ^= true
+            });
+            if cfg.look.island_liquid && cfg.look.glass != Glass::Solid {
+                if let Some(q) = l.row("Island blur", "How softly the background blends", 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                    l.ui.slider(r, cfg.look.island_blur, None, "Island blur", Slide::IslandBlur);
+                }
+            }
+            if let Some(q) = l.row("Island shadow", "Slide left to remove the shadow", 230.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                l.ui.slider(r, cfg.look.island_shadow, None, "Island shadow", Slide::IslandShadow);
+            }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
