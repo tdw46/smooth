@@ -304,6 +304,11 @@ impl App {
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        let artwork = hit.and_then(|(_, slot, place)| self.screens[n].artwork_monitor(slot, place?));
+        if self.st.artwork_hover != artwork {
+            self.st.artwork_hover = artwork;
+            self.dirty |= topic::PILL;
+        }
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);

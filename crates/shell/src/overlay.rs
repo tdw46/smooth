@@ -1266,7 +1266,10 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || {
                 let What::Island(i) = f.what else { return None };
-                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
+                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| {
+                    let row = if i == Island::Pill && st.pill() == Pill::Media { 0. } else { f.rect.h / 2. };
+                    ((x - f.rect.x).min(f.rect.w - 1.0), row)
+                })
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
@@ -1275,6 +1278,13 @@ impl Overlay {
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
+    }
+    pub fn artwork_monitor(&self, slot: Slot, place: Place) -> Option<isize> {
+        if slot != Slot::Bar(Island::Pill) {
+            return None;
+        }
+        let f = self.surface(slot)?;
+        (f.what == What::Island(Island::Pill) && matches!(f.page.spot(place)?.act, Act::Media(smooth_platform::media::Cmd::Toggle))).then_some(self.m.id)
     }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
@@ -1749,11 +1759,32 @@ mod tests {
                 let hit = page.hit(r.x + f * r.w, r.cy()).unwrap();
                 assert!(matches!(&page.spot(hit).unwrap().act, Act::Slide(s) if *s == action));
             }
-            assert!(matches!(page.spot(page.hit(15., r.cy()).unwrap()).unwrap().act, Act::Toggle(What::Home)));
+            if action == Slide::Seek {
+                let slot = Slot::Bar(Island::Pill);
+                let hit = page.hit(15., r.cy()).unwrap();
+                assert_eq!(overlay.artwork_monitor(slot, hit), Some(m.id));
+                assert_eq!(overlay.artwork_monitor(slot, page.hit(15., 0.).unwrap()), None);
+                assert_eq!(overlay.artwork_monitor(slot, page.hit(r.cx(), r.cy()).unwrap()), None);
+                let art = page.spot(hit).unwrap();
+                assert!(matches!(art.act, Act::Media(smooth_platform::media::Cmd::Toggle)));
+                assert_eq!(art.label, smooth_core::i18n::tr("Pause"));
+                assert!(matches!(page.spot(page.hit(art.r.x + art.r.w + 1., r.cy()).unwrap()).unwrap().act, Act::Toggle(What::Home)));
+            } else {
+                assert!(matches!(page.spot(page.hit(15., r.cy()).unwrap()).unwrap().act, Act::Toggle(What::Home)));
+            }
         }
+        st.events[0].start = st.now + 60;
+        st.artwork_hover = Some(m.id);
+        st.track.as_mut().unwrap().playing = false;
         st.track.as_mut().unwrap().can_seek = false;
         overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
-        assert!(!overlay.surface(Slot::Bar(Island::Pill)).unwrap().page.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::Seek))));
+        let page = &overlay.surface(Slot::Bar(Island::Pill)).unwrap().page;
+        assert!(!page.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::Seek))));
+        let art = page.spot(page.hit(23., 23.).unwrap()).unwrap();
+        assert!(matches!(art.act, Act::Media(smooth_platform::media::Cmd::Toggle)));
+        assert_eq!(art.label, smooth_core::i18n::tr("Play"));
+        st.artwork_hover = None;
+        assert!(matches!(st.pill(), Pill::Next(..)));
     }
 
     #[test]

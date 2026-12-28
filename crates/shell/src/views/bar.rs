@@ -615,6 +615,13 @@ fn pill(f: &mut Flow, st: &State) {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
+                let hovered = st.artwork_hover == Some(ui.ctx.monitor);
+                if hovered {
+                    ui.p.fill(r, 9., smooth_core::color::rgb(0x080810).alpha(0.55));
+                }
+                let spot = super::home::playback_button(ui, r, t.playing, smooth_platform::media::Cmd::Toggle, hovered.then_some(Color::WHITE));
+                spot.glow = None;
+                spot.alt = Act::Open(What::Menu(Menu::Bar));
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
