@@ -1,4 +1,7 @@
+use super::preview::{self, Preview};
 use super::{Animated, Instant, Motion, Rect, Tile};
+use std::time::Duration;
+use windows::UI::Composition::Compositor;
 
 #[derive(Clone, Copy)]
 struct Edge {
@@ -73,13 +76,31 @@ fn resize(mut r: Rect, vertical: bool, leading: bool, delta: f32) -> Rect {
     r
 }
 
+struct Member {
+    tile: Tile,
+    leading: bool,
+    pending: Option<(Rect, Instant)>,
+}
+
+fn delayed(pending: Option<(Rect, Instant)>, current: Rect, now: Instant) -> bool {
+    pending.is_some_and(|(before, sent)| current == before && now.saturating_duration_since(sent) >= Duration::from_millis(40))
+}
+
 pub(super) struct Divider {
-    tiles: Vec<(Tile, bool, Option<Rect>)>,
+    tiles: Vec<Member>,
     vertical: bool,
     origin: f32,
     low: f32,
     high: f32,
     spring: Animated,
+    gap: f32,
+    compositor: Option<Compositor>,
+    preview: Option<Preview>,
+    frames: Vec<(isize, Rect)>,
+    last: Option<f32>,
+    slow: bool,
+    submitted: Option<Instant>,
+    ready: Option<Instant>,
 }
 
 impl Divider {
@@ -87,39 +108,130 @@ impl Divider {
         let frames: Vec<_> = tiles.iter().map(|t| (t.visible(), t.minimum())).collect();
         for (vertical, origin) in [(true, at.0 as f32), (false, at.1 as f32)] {
             if let Some(Joint { edges, low, high }) = joint(&frames, vertical, origin, gap) {
-                let tiles = edges.into_iter().map(|e| (tiles[e.index], e.leading, None)).collect();
-                return Some(Self { tiles, vertical, origin, low, high, spring: Animated::new(0.) });
+                let tiles = edges.into_iter().map(|e| Member { tile: tiles[e.index], leading: e.leading, pending: None }).collect();
+                return Some(Self {
+                    tiles,
+                    vertical,
+                    origin,
+                    low,
+                    high,
+                    spring: Animated::new(0.),
+                    gap,
+                    compositor: None,
+                    preview: None,
+                    frames: Vec::new(),
+                    last: None,
+                    slow: false,
+                    submitted: None,
+                    ready: None,
+                });
             }
         }
         None
     }
 
+    pub fn enable_preview(&mut self, c: &Compositor) {
+        self.compositor = Some(c.clone());
+        self.slow = self.tiles.iter().any(|m| preview::known(m.tile.window));
+    }
+
     pub fn rollback(&self) {
-        for (tile, _, _) in &self.tiles {
+        for m in &self.tiles {
+            let tile = m.tile;
             if let Some(r) = tile.window.bounds() {
-                tile.window.step(r, tile.original);
+                if r != tile.original || m.pending.is_some() || self.submitted.is_some() {
+                    tile.window.step(r, tile.original);
+                }
             }
         }
+    }
+
+    fn frames_at(&mut self, delta: f32) {
+        self.frames.clear();
+        self.frames.extend(self.tiles.iter().map(|m| (m.tile.window.h, resize(m.tile.visible(), self.vertical, m.leading, delta))));
     }
 
     pub fn advance(&mut self, at: (i32, i32), now: Instant, motion: Motion, released: bool) -> bool {
         let pos = if self.vertical { at.0 } else { at.1 };
         let to = (pos as f32 - self.origin).clamp(self.low, self.high);
+        if self.slow && !released && to != 0. {
+            if let Some(c) = self.compositor.take() {
+                self.frames_at(0.);
+                self.preview = Preview::new(&c, &self.frames, self.gap);
+            }
+        }
         if to != self.spring.target() {
-            self.spring.go(now, to, motion.follow());
+            let follow = motion.follow().map(|s| if self.preview.is_some() { smooth_motion::Spring::new(s.omega * 0.90, 0.96) } else { s });
+            self.spring.go(now, to, follow);
         }
         let done = released && self.spring.settled(now);
         let delta = if done { to } else { self.spring.value(now).round().clamp(self.low, self.high) };
-        for (t, leading, pending) in &mut self.tiles {
+        if self.preview.is_some() && self.last != Some(delta) && self.submitted.is_none() {
+            self.frames_at(delta);
+            if self.preview.as_mut().is_some_and(|p| p.paint(&mut self.frames)) {
+                self.last = Some(delta);
+            } else {
+                self.preview = None;
+            }
+        }
+        if self.preview.is_some() {
+            let commit = released && delta == to && self.submitted.is_none();
+            let mut ready = true;
+            for m in &self.tiles {
+                let w = m.tile.window;
+                let Some(current) = w.bounds() else {
+                    self.rollback();
+                    return false;
+                };
+                let next = resize(m.tile.original, self.vertical, m.leading, to);
+                ready &= current == next;
+                if commit && (current != next || m.pending.is_some()) && !w.step(current, next) {
+                    self.rollback();
+                    return false;
+                }
+            }
+            if commit {
+                self.submitted = Some(now);
+            }
+            if let Some(sent) = self.submitted {
+                if ready {
+                    if now.duration_since(*self.ready.get_or_insert(now)) >= Duration::from_millis(34) {
+                        return false;
+                    }
+                } else {
+                    self.ready = None;
+                }
+                return now.duration_since(sent) < Duration::from_millis(350);
+            }
+            return true;
+        }
+        for m in &mut self.tiles {
+            let t = m.tile;
             let Some(current) = t.window.bounds() else { continue };
-            if !done && *pending == Some(current) {
+            if !done && m.pending.is_some_and(|(r, _)| r == current) {
+                if self.compositor.is_some() && delayed(m.pending, current, now) {
+                    preview::remember(t.window, now);
+                    self.slow = true;
+                }
                 continue;
             }
-            let next = resize(t.original, self.vertical, *leading, delta);
-            *pending = ((current != next || (done && pending.is_some())) && t.window.step(current, next)).then_some(current);
+            let next = resize(t.original, self.vertical, m.leading, delta);
+            m.pending = ((current != next || (done && m.pending.is_some())) && t.window.step(current, next)).then_some((current, now));
         }
         !done
     }
+}
+
+#[test]
+fn detect_stalled_resize_only_while_waiting_for_geometry() {
+    let r = smooth_core::rect(0., 0., 400., 300.);
+    let now = Instant::now();
+    let pending = Some((r, now));
+    let later = now + Duration::from_millis(45);
+    assert!(!delayed(None, r, later));
+    assert!(!delayed(pending, r, now + Duration::from_millis(16)));
+    assert!(!delayed(pending, resize(r, true, false, 1.), later));
+    assert!(delayed(pending, r, later));
 }
 
 #[test]

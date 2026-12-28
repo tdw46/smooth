@@ -6,6 +6,7 @@ use smooth_core::config::Edge;
 use smooth_core::config::Tiling;
 mod divider;
 mod plan;
+mod preview;
 use divider::Divider;
 use plan::Plan;
 use smooth_core::{rect, Rect};
@@ -301,6 +302,9 @@ impl App {
                     .filter(|t| tiled(*t) && t.window.native_loop() == Some(false)),
             );
             divider = Divider::find(&tiles, p.at, gap);
+            if let Some(d) = &mut divider {
+                d.enable_preview(&self.gfx.compositor);
+            }
             if divider.is_none() {
                 return;
             }

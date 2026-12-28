@@ -253,6 +253,27 @@ impl Thumbs {
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
         self.present(list, radius, None);
     }
+    pub fn stretch(&mut self, list: &[(isize, Rect)]) -> bool {
+        if self.shown.is_empty() {
+            self.apply(list, 8., true);
+        }
+        let Some(tree) = &self.tree else { return false };
+        if self.shown.len() != list.len() || list.is_empty() {
+            return false;
+        }
+        for (pic, &(source, r)) in self.shown.iter().zip(list) {
+            let Some(page) = &pic.page else { return false };
+            if source != pic.source || pic.fills.w <= 0. || pic.fills.h <= 0. {
+                return false;
+            }
+            let matrix = Matrix3x2 { M11: r.w * pic.k / pic.fills.w, M22: r.h * pic.k / pic.fills.h, M31: r.x, M32: r.y, M12: 0., M21: 0. };
+            if unsafe { page.SetTransform2(&matrix) }.is_err() {
+                return false;
+            }
+        }
+        unsafe { tree.dev.Commit().is_ok() }
+    }
+
     pub fn dock(&mut self, source: isize, window: Rect, icon: Rect, spring: smooth_motion::Spring, restore: bool) -> bool {
         self.clear();
         let list = [(source, window)];
