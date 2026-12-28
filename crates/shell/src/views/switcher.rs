@@ -67,7 +67,7 @@ pub fn draw(ui: &mut Ui) {
         s.role = Role::Radio(on);
         s.glow = None;
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
-        let files = crate::is_files(&win.exe) || crate::is_files(&id) || st.app(&id).is_some_and(|app| crate::is_files(&app.target));
+        let files = crate::is_files(&win.exe) || st.files_app(&id);
         let picture = |ui: &mut Ui, r: smooth_core::Rect| {
             if files {
                 ui.p.icon(g::FOLDER, r, r.h * 0.94, c.accent);
