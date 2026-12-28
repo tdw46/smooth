@@ -6,6 +6,7 @@ pub mod menu;
 pub mod mission;
 pub mod quick;
 pub mod settings;
+pub mod spaces;
 pub mod start;
 pub mod switcher;
 pub mod update;

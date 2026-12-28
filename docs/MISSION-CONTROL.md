@@ -17,6 +17,18 @@ A separate worker prepares monitor-sized crops keyed by desktop ID and display, 
 
 Run the workspace tests and Clippy. The ignored tests named `native_desktop_snapshot` and `native_mission_spread` require an interactive Windows session. The optional `native_temporary_desktop_round_trip` test creates a desktop, verifies a rename on a separate thread and removes only the empty desktop it created. Run that test alone when desktop changes are acceptable. The `--render mission example.png windows=3` command uses three sample windows with placeholder content. Omit `windows=3` to show all sample windows.
 
+## Spaces
+
+Open Mission Control and click **Spaces ⌄**. The label stays fixed while the glass row opens and the spread makes room. The row starts collapsed on every visit. Dragging an app preview over the label also opens it. You can move off the label and onto a layout without losing the drag.
+
+- **Save current space** preselects up to nine restored, resizable windows on the active Windows desktop. Click windows to change the selection. Right-click a window to make it primary. Enter a name, optionally enable Quiet and press Save or Enter.
+- Click a layout to recall it on this desktop. The recall waits for the overview to dismiss. [Saved Spaces](REFRACT-PLAN.md#saved-spaces) describes how matching, additional destinations and missing windows work.
+- Drop a window on a saved layout to add its current position. Dropping the same live window again updates its position. Drop on the plus tile to start a space with just that window. Only a drop on a native desktop preview sends a window to another desktop.
+- Right-click a layout to rename, update, duplicate or delete it. Update starts with the current arrangement and keeps explicit folders and links. Review the selection before saving. Delete requires confirmation and leaves apps running.
+- Escape cancels a drag or edit, collapses the row, then dismisses Mission Control. Reduced motion makes expansion instant. The glass uses a cached sample of each display's wallpaper.
+
+The render command accepts `--render mission out.png spaces=open windows=3`. Use `closed`, `new`, `menu` or `drop` for the other sample states. The native overview fixture checks the label, animated layout, drop regions, right-click controls and pagination.
+
 ## Attribution
 
 The window arrangement and motion are adapted from [WacOS Mission Control](https://github.com/renzyxreal/WacOS/blob/a3b23a4c0bf41bf5ab3d21323777216c496dc336/rust-teste/shell/src/missioncontrol.rs) by renzyxx, copyright 2026, under separate permission for this GPL-3.0-only port. The permission applies to this port. The [WacOS source license](https://github.com/renzyxreal/WacOS/blob/a3b23a4c0bf41bf5ab3d21323777216c496dc336/LICENSE) still governs the original project. Smooth supplies the compositor, input handling, text fields and artwork.

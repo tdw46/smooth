@@ -70,6 +70,30 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if name == "mission" {
+            if let Some(mode) = val("spaces") {
+                use smooth_core::config::{Place, Space};
+                let item = |i: usize, bounds| Place { exe: st.apps[i].id.clone(), display: "1".into(), bounds };
+                st.cfg.spaces = vec![
+                    Space { slot: 1, name: "Design".into(), quiet: false, links: vec![], items: vec![item(3, [0., 0., 0.63, 1.]), item(0, [0.63, 0., 0.37, 0.5]), item(5, [0.63, 0.5, 0.37, 0.5])] },
+                    Space { slot: 2, name: "Focus".into(), quiet: true, links: vec![], items: vec![item(1, [0., 0., 0.5, 1.]), item(5, [0.5, 0., 0.5, 1.])] },
+                    Space { slot: 3, name: "Development".into(), quiet: false, links: vec![], items: vec![item(4, [0., 0., 0.65, 1.]), item(0, [0.65, 0., 0.35, 1.])] },
+                ];
+                st.shelf.expanded = mode != "closed";
+                st.shelf.amount = if st.shelf.expanded { 1. } else { 0. };
+                match mode {
+                    "menu" => st.shelf.mode = crate::shelf::Mode::Options(2),
+                    "drop" => st.shelf.target = Some(2),
+                    "new" => {
+                        st.shelf.mode = crate::shelf::Mode::Capture(4);
+                        st.shelf.selected = st.wins.iter().take(2).map(|w| (w.hwnd, w.pid)).collect();
+                        st.drafts.insert(Field::LayoutName, TextBox::new("Studio"));
+                        st.field = Some(Field::LayoutName);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {

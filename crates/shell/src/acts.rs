@@ -415,6 +415,7 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::TileMaximized => self.tile_maximized(at.monitor),
+            Act::Shelf(cmd) => self.shelf_action(cmd),
             Act::Space(cmd) => self.space_action(cmd),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
@@ -659,6 +660,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::LayoutName => self.shelf_action(crate::shelf::Action::Commit),
             Field::SpaceTarget => self.space_action(crate::spaces::Command::Add),
             Field::SpaceName | Field::Name | Field::Font | Field::Github => self.set_field(None),
         }

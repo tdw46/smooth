@@ -105,6 +105,7 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Desktop,
+    LayoutName,
     SpaceName,
     SpaceTarget,
     Search,
@@ -237,6 +238,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     TileMaximized,
+    Shelf(crate::shelf::Action),
     Space(crate::spaces::Command),
     Set(Change),
     Autostart(bool),
@@ -362,6 +364,7 @@ pub enum Pill {
 }
 
 pub struct State {
+    pub shelf: crate::shelf::Shelf,
     pub spaces: crate::spaces::Manager,
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -460,6 +463,7 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            shelf: Default::default(),
             spaces: Default::default(),
             cfg,
             look,

@@ -1406,6 +1406,61 @@ mod tests {
         assert_eq!(views::radius(&sheet.what, sheet.rect.h), 0.);
         assert!(sheet.page.out.thumbs.iter().any(|p| p.0 == h));
         assert_eq!(sheet.page.out.spots.iter().filter(|s| matches!(s.act, Act::NameDesktop(_))).count(), 3);
+        use crate::shelf::Action as A;
+        let control = |o: &Overlay, cmd: A| o.sheet.as_ref().unwrap().page.out.spots.iter().find_map(|s| matches!(s.act,Act::Shelf(a) if a==cmd).then_some(s.r));
+        let chip = control(&overlay, A::Toggle).unwrap();
+        assert!(control(&overlay, A::New).is_none());
+        let hit = |o: &Overlay, st: &State, r: Rect| {
+            let (slot, place) = o.hit(st, r.cx(), r.cy())?;
+            match o.spot(slot, place?)?.0.act {
+                Act::Shelf(a) => Some(a),
+                _ => None,
+            }
+        };
+        let now = Instant::now();
+        let hover = hit(&overlay, &st, chip);
+        assert_eq!(hover, Some(A::Toggle));
+        assert!(st.shelf.drag_over(hover, motion, now));
+        assert!(!st.shelf.drag_over(hover, motion, now));
+        assert!(st.shelf.advance(now + Duration::from_millis(55)));
+        assert!(st.shelf.amount > 0. && st.shelf.amount < 1.);
+        st.cfg.spaces.push(smooth_core::config::Space { slot: 4, name: "Review".into(), ..Default::default() });
+        overlay.refresh(&st, motion, &shown, crate::views::topic::VIEW).unwrap();
+        assert_eq!(control(&overlay, A::Toggle), Some(chip));
+        assert!(!st.shelf.drag_over(None, motion, now));
+        assert!(!st.shelf.advance(now + Duration::from_secs(2)));
+        assert!(st.shelf.expanded);
+        overlay.refresh(&st, motion, &shown, crate::views::topic::VIEW).unwrap();
+        let card = control(&overlay, A::Open(4)).unwrap();
+        assert_eq!(hit(&overlay, &st, card), Some(A::Open(4)));
+        assert_eq!(hit(&overlay, &st, control(&overlay, A::New).unwrap()), Some(A::New));
+        assert!(card.y >= chip.bottom());
+        assert!(overlay.sheet.as_ref().unwrap().page.out.spots.iter().filter(|s| matches!(s.act, Act::MissionWindow(..))).all(|s| s.r.y >= card.bottom()));
+        assert!(overlay.sheet.as_ref().unwrap().page.out.spots.iter().any(|s| matches!(s.alt, Act::Shelf(A::Options(4)))));
+        st.shelf.mode = crate::shelf::Mode::Options(4);
+        overlay.refresh(&st, motion, &shown, crate::views::topic::VIEW).unwrap();
+        for action in [A::Rename(4), A::Update(4), A::Duplicate(4), A::Delete(4), A::Back] {
+            assert_eq!(hit(&overlay, &st, control(&overlay, action).unwrap()), Some(action));
+        }
+        st.cfg.spaces = (1..=9).map(|slot| smooth_core::config::Space { slot, name: format!("Space {slot}"), ..Default::default() }).collect();
+        st.shelf.mode = crate::shelf::Mode::Browse;
+        st.shelf.page = 8;
+        for (w, height) in [(540, 960), (1024, 640), (1920, 1080)] {
+            let ctx = crate::ui::Ctx { w: w as f32, h: height as f32, monitor: m.id, apps: 10 };
+            gfx.offscreen(w, height, 1., |p| {
+                let mut ui = crate::ui::Ui::new(p, &st, ctx);
+                crate::views::mission::draw(&mut ui);
+                assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Shelf(A::Open(9)))));
+                assert!(!ui.out.spots.iter().any(|s| matches!(s.act, Act::Shelf(A::New))));
+                for s in ui.out.spots.iter().filter(|s| matches!(s.act, Act::Shelf(_))) {
+                    assert!(s.r.x >= 0. && s.r.right() <= ctx.w && s.r.h > 0. && s.r.bottom() < ctx.h);
+                }
+            })
+            .unwrap();
+        }
+        st.shelf = Default::default();
+        st.cfg.spaces.clear();
+        overlay.refresh(&st, motion, &shown, crate::views::topic::VIEW).unwrap();
         assert_eq!(overlay.thumbs.travel(&[(h, rect(180., 80., 640., 420.))], motion.overview().unwrap(), Travel::Open).unwrap(), 1);
         overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
         assert!(overlay.sheet.is_none());

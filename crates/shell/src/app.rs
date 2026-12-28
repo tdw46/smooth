@@ -61,6 +61,7 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    Shelf,
     Recall,
     Glide,
     TitleDrag,
@@ -649,6 +650,7 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::TitleDrag => self.title_drag(),
+            Tick::Shelf => self.shelf_frame(),
             Tick::Recall => self.recall_step(),
             Tick::AutoTile => self.auto_tile(),
             Tick::Glide => {

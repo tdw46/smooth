@@ -472,6 +472,7 @@ impl App {
         }
     }
     pub fn leave_overview(&mut self) {
+        self.reset_shelf();
         self.cancel(Tick::DesktopFlight);
         if self.screens.iter().any(|s| s.overview_only) {
             let period = self.motion.overview().map_or(0, |s| (s.period().as_millis() * 7) as u64);
@@ -493,6 +494,7 @@ impl App {
         }
     }
     pub fn name_desktop(&mut self, id: u128) {
+        self.reset_shelf();
         if let Some((_, name)) = self.st.mission.data.desktops.iter().find(|v| v.0 == id).cloned() {
             self.st.mission.editing = Some((id, name.clone()));
             self.focus = None;
