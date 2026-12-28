@@ -62,6 +62,7 @@ pub enum Tick {
     /// Is the window on the pointer still wanted there?
     Haul,
     Shelf,
+    Session,
     Recall,
     Glide,
     TitleDrag,
@@ -216,7 +217,7 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
-    visible: bool,
+    pub(crate) visible: bool,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -376,6 +377,9 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        if a.st.cfg.general.resume_session {
+            a.session_setting();
+        }
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -561,7 +565,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.spaces.session.offer, self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -590,6 +594,9 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                if self.st.cfg.general.resume_session && !self.timers.iter().any(|x| x.0 == Tick::Session) {
+                    self.after(Tick::Session, 3000);
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -664,6 +671,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::TitleDrag => self.title_drag(),
             Tick::Shelf => self.shelf_frame(),
+            Tick::Session => self.record_session(),
             Tick::Recall => self.recall_step(),
             Tick::ApplyLayout => self.apply_layout(),
             Tick::Glide => {
@@ -1070,7 +1078,10 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
-            Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::List) => {
+                self.schedule_session();
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 if self.game {
@@ -1078,7 +1089,10 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moving(h, at)) => self.begin_title_drag(h, at),
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Moved) => {
+                self.schedule_session();
+                self.after(Tick::Look, 60);
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -2266,6 +2280,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.general.resume_session != now.general.resume_session {
+            self.session_setting();
+        }
         if was.bar.title_snap && !now.bar.title_snap {
             self.stop_drag();
         }

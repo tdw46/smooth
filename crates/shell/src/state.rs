@@ -361,6 +361,7 @@ pub enum Pill {
     Agents,
     Volume,
     Toast,
+    Session,
     Shot,
     Code,
     Timer,
@@ -640,6 +641,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.spaces.restoring_session() || (!self.spaces.busy() && self.spaces.session.offer.is_some_and(|until| until > now) && !self.spaces.session.previous().is_empty()) {
+            Pill::Session
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {

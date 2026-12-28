@@ -98,6 +98,11 @@ pub fn run(args: &[String]) -> Result<()> {
                 }
             }
         }
+        if has("session") || name == "pill-session" {
+            st.cfg.general.resume_session = true;
+            let items = ["Notes", "Studio", "Photos"].into_iter().map(|s| smooth_core::config::Place { exe: format!(r"C:\Apps\{s}.exe"), display: "1".into(), bounds: [0., 0., 0.5, 1.] }).collect();
+            st.spaces.session.demo(items);
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {

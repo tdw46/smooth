@@ -44,6 +44,21 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+pub fn logon_time() -> Option<i64> {
+    use windows::Win32::System::RemoteDesktop::*;
+    let mut data = windows::core::PWSTR::null();
+    let mut bytes = 0;
+    unsafe {
+        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfo, &mut data, &mut bytes).ok()?;
+        if data.is_null() {
+            return None;
+        }
+        let time = (bytes as usize >= size_of::<WTSINFOW>()).then(|| (*data.0.cast::<WTSINFOW>()).LogonTime);
+        WTSFreeMemory(data.0.cast());
+        time.filter(|t| *t > 0)
+    }
+}
+
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
