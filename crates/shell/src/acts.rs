@@ -478,6 +478,9 @@ impl App {
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, at: At) {
+        if self.st.files_app(id) && !self.st.windows_on(id, at.monitor).is_empty() {
+            self.windows();
+        }
         let w = self.windows_of(id, at.monitor);
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
@@ -531,7 +534,11 @@ impl App {
         util::thread("launch", move || {
             if files {
                 if let Some(exe) = crate::files() {
-                    if std::process::Command::new(&exe).current_dir(exe.parent().unwrap()).spawn().is_ok() {
+                    let mut launch = std::process::Command::new(&exe);
+                    if let Some(folder) = exe.parent() {
+                        launch.current_dir(folder);
+                    }
+                    if launch.spawn().is_ok() {
                         return;
                     }
                 }
