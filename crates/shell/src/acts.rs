@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -65,7 +66,7 @@ impl App {
             }
             Act::Close => self.close(true),
 
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => self.app(&id, at),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -476,8 +477,8 @@ impl App {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str, monitor: isize) {
-        let w = self.windows_of(id, monitor);
+    fn app(&mut self, id: &str, at: At) {
+        let w = self.windows_of(id, at.monitor);
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
@@ -487,19 +488,28 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
+                self.dock_motion(w[i], at, false);
                 wins::minimize(w[i]);
             }
             Some(_) => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.dock_restore(*w.last().unwrap(), at);
             }
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                self.dock_restore(first, at);
             }
+        }
+    }
+    fn dock_motion(&mut self, h: isize, at: At, restore: bool) -> bool {
+        at.slot == Slot::Bar(Island::Apps) && self.screens.iter_mut().find(|s| s.m.id == at.monitor).is_some_and(|s| s.dock_window(h, at.from, self.motion, restore))
+    }
+    fn dock_restore(&mut self, h: isize, at: At) {
+        if !self.dock_motion(h, at, true) {
+            wins::activate(h);
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.

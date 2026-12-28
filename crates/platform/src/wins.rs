@@ -617,6 +617,50 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+pub struct DockWindow {
+    pub h: isize,
+    pub frame: Rect,
+    owner: (u32, u64),
+    front: isize,
+}
+
+impl DockWindow {
+    pub fn capture(h: isize, restore: bool) -> Option<Self> {
+        unsafe {
+            let w = hwnd(h);
+            if IsIconic(w).as_bool() != restore || !on_taskbar(w, false) {
+                return None;
+            }
+            let owner = identity(w)?;
+            let mut r = RECT::default();
+            let frame = if restore {
+                let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                GetWindowPlacement(w, &mut p).ok()?;
+                let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut info).ok().ok()?;
+                if p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+                    from(info.rcWork)
+                } else {
+                    from(p.rcNormalPosition).offset((info.rcWork.left - info.rcMonitor.left) as f32, (info.rcWork.top - info.rcMonitor.top) as f32)
+                }
+            } else {
+                DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+                from(r)
+            };
+            (frame.w > 0. && frame.h > 0.).then_some(Self { h, frame, owner, front: foreground() })
+        }
+    }
+
+    pub fn restore(&self) -> bool {
+        let w = hwnd(self.h);
+        if foreground() != self.front || !unsafe { IsIconic(w) }.as_bool() || !on_taskbar(w, false) || identity(w) != Some(self.owner) {
+            return false;
+        }
+        activate(self.h);
+        true
+    }
+}
+
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.

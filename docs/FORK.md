@@ -6,6 +6,7 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| Dock window springs | feature/dock-window-springs on feature/mission-island-motion | Click the focused app's only window in the dock to minimize it, then click again to restore from the same icon. The ignored native_dock_round_trip test temporarily takes focus. Reduced motion, unavailable previews and windows on other displays use native actions. |
 | [Island motion](MISSION-CONTROL.md) | feature/mission-island-motion on feature/desktop-wallpaper-crop | Compare direct keyboard switches, cancelling the picker and selecting a desktop |
 | [Wallpaper framing](MISSION-CONTROL.md) | feature/desktop-wallpaper-crop on the combined fork after feature/mission-spaces | Compare landmarks through a desktop switch on portrait and ultrawide screens |
 | [Mission Control Spaces](MISSION-CONTROL.md#spaces) | feature/mission-spaces on the combined fork after feature/saved-spaces and feature/desktop-move | Hover a dragged preview over Spaces and drop on a layout, then try the right-click actions |
