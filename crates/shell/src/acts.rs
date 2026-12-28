@@ -527,7 +527,15 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let files = !admin && self.st.files_app(&id);
         util::thread("launch", move || {
+            if files {
+                if let Some(exe) = crate::files() {
+                    if std::process::Command::new(&exe).current_dir(exe.parent().unwrap()).spawn().is_ok() {
+                        return;
+                    }
+                }
+            }
             apps::launch(&id, admin);
         });
     }
