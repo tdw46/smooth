@@ -190,6 +190,9 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    pub island_liquid: bool,
+    pub island_blur: f32,
+    pub island_shadow: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -349,6 +352,9 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            island_liquid: true,
+            island_blur: 0.50,
+            island_shadow: 0.32,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -484,6 +490,9 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        for (value, default) in [(&mut self.look.island_blur, 0.50), (&mut self.look.island_shadow, 0.32)] {
+            *value = if value.is_finite() { value.clamp(0., 1.) } else { default };
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -579,6 +588,17 @@ mod tests {
         }
         assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
+    #[test]
+    fn island_appearance_defaults_and_limits() {
+        let legacy = Config::parse("[look]\nglass = \"wallpaper\"");
+        assert!(legacy.look.island_liquid);
+        assert_eq!((legacy.look.island_blur, legacy.look.island_shadow), (0.5, 0.32));
+        let c = Config::parse("[look]\nisland_liquid = false\nisland_blur = -2.0\nisland_shadow = 3.0");
+        assert!(!c.look.island_liquid);
+        assert_eq!((c.look.island_blur, c.look.island_shadow), (0., 1.));
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).look, c.look);
+    }
+
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");

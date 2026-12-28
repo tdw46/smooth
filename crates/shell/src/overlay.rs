@@ -168,6 +168,7 @@ pub struct Overlay {
     labels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    island_style: Option<GlassStyle>,
     wall: Option<Layer>,
     lens: Lens,
     panorama: ContainerVisual,
@@ -256,6 +257,7 @@ impl Overlay {
             _tip_target: tip_target,
             labels,
             touch,
+            island_style: None,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -327,9 +329,20 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
+        let look = &st.cfg.look;
+        let frost = look.island_liquid && !solid && smooth_platform::util::win11();
+        let bar = if frost {
+            Backdrop::liquid(&self.gfx, look.island_blur * 18. * self.scale, st.pal.dark).unwrap_or_else(|_| backdrop.clone())
+        } else {
+            backdrop.clone()
+        };
+        self.island_style = Some(GlassStyle::new(&self.gfx, bar, self.scale, Self::shadow(st) * look.island_shadow)?);
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for (_, s) in &mut self.bar {
+            s.redo(&cx, self.island_style.as_ref().unwrap_or(&self.style))?;
+        }
+        for s in [&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten() {
             s.redo(&cx, &self.style)?;
         }
         if let Some(target) = self.target.take() {
@@ -478,7 +491,7 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let s = Surface::new(&cx, self.island_style.as_ref().unwrap_or(&self.style), size, &what, *r, edge)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -1640,6 +1653,11 @@ mod tests {
         let m = smooth_platform::util::monitors().remove(0);
         let gfx = Gfx::new().unwrap();
         let mut st = crate::render::demo(true, None, None);
+        for sigma in [0., 9., 18.] {
+            let material = Backdrop::liquid(&gfx, sigma, true).unwrap();
+            let style = GlassStyle::new(&gfx, material, 1., 0.32).unwrap();
+            Glass::new(&gfx, (320., 48.)).unwrap().style(&style, &st.pal).unwrap();
+        }
         st.switch.truncate(4);
         assert!(!st.switch.is_empty());
         let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
