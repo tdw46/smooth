@@ -173,7 +173,9 @@ impl Drag {
         let r = tile.original;
         let hold = (((at.0 as f32 - r.x) / r.w).clamp(0., 1.), (at.1 as f32 - r.y).clamp(0., r.h));
         let mut shrink = Animated::new(1.);
-        shrink.go(now, 0.78, motion.follow());
+        if tile.window.live_resize() {
+            shrink.go(now, 0.78, motion.follow());
+        }
         Self { tile, adaptive: None, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
     }
     fn frame(&self, at: (i32, i32), factor: f32) -> Rect {

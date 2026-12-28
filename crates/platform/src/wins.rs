@@ -508,7 +508,22 @@ impl Tile {
     }
 }
 
+fn live_resize_class(name: &str) -> bool {
+    !name.eq_ignore_ascii_case("LarpLauncherWindow")
+}
+
+#[test]
+fn defer_expensive_launcher_resizes_only() {
+    assert!(!live_resize_class("LarpLauncherWindow"));
+    assert!(live_resize_class("sgaWindowClass"));
+    assert!(live_resize_class("GPUI::Window"));
+}
+
 impl Movable {
+    pub fn live_resize(self) -> bool {
+        live_resize_class(&class(hwnd(self.h)))
+    }
+
     pub fn same_app(self, other: Self) -> bool {
         self.h == other.h && self.owner == other.owner
     }

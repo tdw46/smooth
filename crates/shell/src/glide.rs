@@ -48,7 +48,7 @@ impl Glide {
 
     pub fn place(active: &mut Vec<Self>, window: Movable, from: Rect, goal: Rect, motion: Motion, now: Instant) -> bool {
         let previous = active.iter().position(|g| g.window.h == window.h).map(|i| active.swap_remove(i));
-        if motion.follow().is_none() {
+        if motion.follow().is_none() || ((from.w != goal.w || from.h != goal.h) && !window.live_resize()) {
             return window.step(from, goal);
         }
         let (x, y) = (from.x.min(goal.x), from.y.min(goal.y));
