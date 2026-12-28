@@ -65,7 +65,32 @@ fn seam(m: &util::Monitor, at: (i32, i32)) -> Option<(i32, i32)> {
     (x >= m.x - margin && x <= right + margin && y >= m.y - margin && y <= bottom + margin).then(|| (x.clamp(m.x, right), y.clamp(m.y, bottom)))
 }
 
+fn layout_zone(work: Rect, point: (f32, f32), gap: f32, last: Option<Tiling>) -> Option<Tiling> {
+    if (point.1 - work.y).min(work.bottom() - point.1) > (work.h * 0.05).clamp(4. * gap, 9. * gap) {
+        return None;
+    }
+    let u = ((point.0 - work.x) / work.w.max(1.)).clamp(0., 1.);
+    if let Some(k) = last {
+        let index = match k {
+            Tiling::Desk => 0.,
+            Tiling::Rails => 1.,
+            Tiling::Rows => 2.,
+        };
+        if (u - (index + 0.5) / 3.).abs() <= 1. / 6. + 0.015 {
+            return Some(k);
+        }
+    }
+    Some(if u < 1. / 3. {
+        Tiling::Desk
+    } else if u < 2. / 3. {
+        Tiling::Rails
+    } else {
+        Tiling::Rows
+    })
+}
+
 pub struct Adaptive {
+    zone: Option<Tiling>,
     monitor: isize,
     tiles: Vec<Tile>,
     plan: Option<Plan>,
@@ -85,7 +110,7 @@ impl Adaptive {
                 restored.push(old);
             }
         }
-        Self { monitor: m.id, tiles, plan: None, restored, priority: Vec::new(), start: Instant::now() }
+        Self { zone: None, monitor: m.id, tiles, plan: None, restored, priority: Vec::new(), start: Instant::now() }
     }
 
     fn menu(list: &[wins::Win], m: &util::Monitor, before: isize, active: isize, history: &[(isize, u32)]) -> Self {
@@ -373,15 +398,24 @@ impl App {
         let a = d.adaptive.get_or_insert_with(|| Adaptive::begin(&self.lister.list(), m, Some(d.tile)));
         let gap = (8. * m.scale).round();
         let point = ((at.0 as f32).clamp(work.x + gap, work.right() - gap - 1.), (at.1 as f32).clamp(work.y + gap, work.bottom() - gap - 1.));
-        if let Some(p) = &mut a.plan {
-            if !p.swap(&a.tiles, point, gap) {
+        if a.plan.is_none() && !a.ready(m.scale) {
+            return true;
+        }
+        let kind = a.zone.unwrap_or(self.st.cfg.bar.tiling);
+        let zone = layout_zone(work, point, gap, a.zone).filter(|_| a.tiles.len() >= 3);
+        let switch = zone.is_some_and(|k| k != kind);
+        if let Some(k) = zone {
+            a.zone = Some(k);
+        }
+        if a.plan.is_none() || switch {
+            let fresh = Plan::new(&a.tiles, work, gap, a.zone.unwrap_or(kind), Some(point));
+            if a.plan.is_none() || fresh.as_ref().zip(a.plan.as_ref()).is_some_and(|(new, old)| new.order.len() >= old.order.len()) {
+                a.plan = fresh;
+            }
+        } else if let Some(p) = &mut a.plan {
+            if !p.follow(point) {
                 return true;
             }
-        } else {
-            if !a.ready(m.scale) {
-                return true;
-            }
-            a.plan = Plan::new(&a.tiles, work, gap, self.st.cfg.bar.tiling, Some(point));
         }
         let Some(p) = &a.plan else {
             self.rollback_layout(d);

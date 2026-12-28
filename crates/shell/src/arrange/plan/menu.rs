@@ -64,7 +64,21 @@ impl Pane {
                 } else {
                     normal
                 };
-                let cut = (normal + (limit - normal) * bias).round();
+                let cut = if let Some(inward) = fit.inward.filter(|_| a || b) {
+                    let depth = if *across { inward.0 } else { inward.1 };
+                    let available = total - fit.gap;
+                    let base = if fit.slots.len() == 2 {
+                        0.5
+                    } else if a {
+                        *ratio
+                    } else {
+                        1. - ratio
+                    };
+                    let share = base * (2. / 3.) + depth / 3.;
+                    (available * if a { share } else { 1. - share }).round().clamp(lo, hi)
+                } else {
+                    (normal + (limit - normal) * bias).round()
+                };
                 let offset = cut + fit.gap;
                 let (left, right) = if *across {
                     (rect(area.x, area.y, cut, area.h), rect(area.x + offset, area.y, area.w - offset, area.h))
@@ -83,6 +97,100 @@ struct Fit<'a> {
     bounds: &'a [Bounds],
     gap: f32,
     slots: &'a mut [Rect],
+    inward: Option<(f32, f32)>,
+}
+
+pub(super) struct Guide {
+    template: Vec<Rect>,
+    tree: Pane,
+    bounds: Vec<Bounds>,
+    outer: Rect,
+    gap: f32,
+    last: Option<(f32, f32)>,
+    next: Vec<Rect>,
+}
+
+impl Guide {
+    pub(super) fn begin(bounds: &[Bounds], slots: Vec<Rect>, work: Rect, gap: f32, point: (f32, f32)) -> Option<Plan> {
+        let tree = Pane::tree(&slots, &(0..slots.len()).collect::<Vec<_>>(), gap)?;
+        let outer = work.inset(gap, gap);
+        let mut guide = Self { template: slots.clone(), tree, bounds: bounds.to_vec(), outer, gap, last: None, next: slots };
+        let mut order = if guide.template.len() == 2 {
+            let other = (1..bounds.len()).find(|&i| guide.fits(&[0, i]))?;
+            vec![0, other]
+        } else if let Some(order) = assign(bounds, &guide.template, Some(point)) {
+            order
+        } else if guide.template.len() <= 6 && guide.template.len() == bounds.len() {
+            let mut order: Vec<_> = (0..bounds.len()).collect();
+            let mut best = None;
+            let mut cost = f32::INFINITY;
+            permutations(&mut order, 0, usize::MAX, &mut |indices| {
+                if !guide.fits(indices) {
+                    return;
+                }
+                let score = indices
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, &i)| {
+                        let r = guide.template[slot];
+                        if i == 0 {
+                            super::nearest(r, point) * 100.
+                        } else {
+                            (bounds[i].0.cx() - r.cx()).powi(2) + (bounds[i].0.cy() - r.cy()).powi(2)
+                        }
+                    })
+                    .sum::<f32>();
+                if score < cost {
+                    best = Some(indices.to_vec());
+                    cost = score;
+                }
+            });
+            best?
+        } else {
+            return None;
+        };
+        let mut slots = guide.template.clone();
+        guide.follow(&mut order, &mut slots, point);
+        Some(Plan { slots, order, guide: Some(guide) })
+    }
+
+    fn fits(&self, order: &[usize]) -> bool {
+        let (w, h, _) = self.tree.minimum(order, &self.bounds, self.gap);
+        w <= self.outer.w && h <= self.outer.h
+    }
+
+    pub(super) fn follow(&mut self, order: &mut [usize], slots: &mut [Rect], point: (f32, f32)) -> bool {
+        if self.last == Some(point) {
+            return false;
+        }
+        let Some(from) = order.iter().position(|&i| i == 0) else { return false };
+        let (x, y) = point;
+        let mut swapped = false;
+        if self.last.is_none() || !self.template[from].inset(-self.gap, -self.gap).contains(x, y) {
+            let to = (0..slots.len()).min_by(|&a, &b| super::nearest(self.template[a], point).total_cmp(&super::nearest(self.template[b], point))).unwrap_or(from);
+            if from != to {
+                order.swap(from, to);
+                if self.fits(order) {
+                    swapped = true;
+                } else {
+                    order.swap(from, to);
+                    if let Some(next) = assign(&self.bounds, &self.template, Some(point)).filter(|n| n[to] == 0) {
+                        order.copy_from_slice(&next);
+                        swapped = true;
+                    }
+                }
+            }
+        }
+        self.last = Some(point);
+        let depth = |at: f32, center: f32, size: f32| (1. - 2. * (at - center).abs() / size.max(1.)).clamp(0., 1.);
+        let inward = Some((depth(x, self.outer.cx(), self.outer.w), depth(y, self.outer.cy(), self.outer.h)));
+        self.tree.place(self.outer, &mut Fit { order, bounds: &self.bounds, gap: self.gap, slots: &mut self.next, inward }, 0.);
+        if !swapped && self.next == slots {
+            return false;
+        }
+        slots.copy_from_slice(&self.next);
+        true
+    }
 }
 
 fn area(r: Rect) -> f32 {
@@ -99,7 +207,7 @@ pub(super) fn focused(bounds: &[Bounds], slots: &[Rect], work: Rect, gap: f32) -
         let r = slots[i];
         if let Some(order) = assign(bounds, slots, Some((r.cx(), r.cy()))) {
             if order[i] == 0 {
-                return Some(Plan { slots: slots.to_vec(), order });
+                return Some(Plan { slots: slots.to_vec(), order, guide: None });
             }
         }
     }
@@ -120,7 +228,7 @@ pub(super) fn focused(bounds: &[Bounds], slots: &[Rect], work: Rect, gap: f32) -
                 return;
             }
             for bias in [0., 0.25, 0.5, 0.75, 1.] {
-                tree.place(outer, &mut Fit { order, bounds, gap, slots: &mut candidate }, bias);
+                tree.place(outer, &mut Fit { order, bounds, gap, slots: &mut candidate, inward: None }, bias);
                 if candidate.iter().any(|&r| area(r) > area(candidate[lead])) {
                     continue;
                 }
@@ -134,7 +242,7 @@ pub(super) fn focused(bounds: &[Bounds], slots: &[Rect], work: Rect, gap: f32) -
                     .sum();
                 if score < cost {
                     cost = score;
-                    best = Some(Plan { slots: candidate.clone(), order: order.to_vec() });
+                    best = Some(Plan { slots: candidate.clone(), order: order.to_vec(), guide: None });
                 }
                 break;
             }
