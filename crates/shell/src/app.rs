@@ -65,7 +65,7 @@ pub enum Tick {
     Recall,
     Glide,
     TitleDrag,
-    AutoTile,
+    ApplyLayout,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -194,7 +194,7 @@ pub struct App {
     pub drag_window: Option<crate::arrange::Drag>,
     pub snap_sizes: crate::arrange::Sizes,
     pub pulling: Option<crate::arrange::Pull>,
-    pub rooms: HashMap<isize, crate::arrange::Room>,
+    pub pending_layout: Option<crate::arrange::Adaptive>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -317,7 +317,7 @@ impl App {
             drag_window: None,
             snap_sizes: Default::default(),
             pulling: None,
-            rooms: HashMap::new(),
+            pending_layout: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -362,7 +362,6 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
-        a.schedule_tiles();
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -664,7 +663,7 @@ impl App {
             Tick::TitleDrag => self.title_drag(),
             Tick::Shelf => self.shelf_frame(),
             Tick::Recall => self.recall_step(),
-            Tick::AutoTile => self.auto_tile(),
+            Tick::ApplyLayout => self.apply_layout(),
             Tick::Glide => {
                 let now = Instant::now();
                 let instant = !self.st.cfg.bar.spring_snap || self.motion.reduced;
@@ -677,7 +676,6 @@ impl App {
             }
             Tick::Look => {
                 self.look_around();
-                self.schedule_tiles();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -1360,8 +1358,6 @@ impl App {
     pub fn start_over(&mut self) {
         self.cancel_recall();
         self.stop_drag();
-        self.rooms.clear();
-        self.schedule_tiles();
         self.glides.clear();
         self.cancel(Tick::Glide);
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
@@ -1549,7 +1545,6 @@ impl App {
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
         }
-        self.schedule_tiles();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
                 self.pass_to(h);
@@ -1742,6 +1737,10 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        if matches!(what, What::Quick(Quick::Layouts(_))) {
+            self.st.displays = util::monitors();
+            self.st.displays.sort_by_key(|m| (m.x, m.y));
+        }
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
@@ -2252,11 +2251,6 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        if was.bar.auto_tile != now.bar.auto_tile {
-            self.rooms.clear();
-            self.cancel(Tick::AutoTile);
-            self.schedule_tiles();
-        }
         if was.bar.title_snap && !now.bar.title_snap {
             self.stop_drag();
         }

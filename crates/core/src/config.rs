@@ -16,6 +16,7 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(Tiling { Desk, Rails, Rows });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -221,7 +222,7 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub spring_snap: bool,
     pub title_snap: bool,
-    pub auto_tile: bool,
+    pub tiling: Tiling,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -380,7 +381,7 @@ impl Default for Bar {
             middle_click_closes: false,
             spring_snap: true,
             title_snap: true,
-            auto_tile: false,
+            tiling: Tiling::Desk,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -522,13 +523,15 @@ mod tests {
     fn preview_snapping_can_be_disabled_in_old_profiles() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(c.bar.spring_snap);
-        assert!(c.bar.title_snap && !c.bar.auto_tile);
+        assert!(c.bar.title_snap);
         c.bar.title_snap = false;
-        c.bar.auto_tile = true;
+        assert_eq!(c.bar.tiling, Tiling::Desk);
+        c.bar.tiling = Tiling::Rails;
         c.bar.spring_snap = false;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.bar.tiling, Tiling::Rails);
         assert!(!saved.bar.spring_snap);
-        assert!(!saved.bar.title_snap && saved.bar.auto_tile);
+        assert!(!saved.bar.title_snap);
         assert!(!saved.bar.magnify);
     }
 

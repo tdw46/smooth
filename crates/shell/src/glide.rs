@@ -37,6 +37,10 @@ pub struct Glide {
 }
 
 impl Glide {
+    pub fn aims_at(&self, goal: Rect) -> bool {
+        self.goal == goal
+    }
+
     pub fn start(active: &mut Vec<Self>, h: isize, to: &Landing, motion: Motion) -> bool {
         if motion.follow().is_none() {
             active.retain(|g| g.window.h != h);

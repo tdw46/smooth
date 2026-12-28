@@ -57,6 +57,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
+        Quick::Layouts(_) => 244. + if st.displays.len() > 1 { 44. } else { 0. },
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -69,6 +70,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
+        Quick::Layouts(target) => layouts(ui, a, target),
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -89,6 +91,45 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Power => power(ui, a),
     }
+}
+
+fn layouts(ui: &mut Ui, mut a: Rect, target: isize) {
+    use smooth_core::config::Tiling;
+    let (st, c) = (ui.st, ui.c);
+    let id = if target == 0 { ui.ctx.monitor } else { target };
+    let portrait = st.displays.iter().find(|m| m.id == id).is_some_and(|m| m.h > m.w);
+    head(ui, &mut a, tr("Window layouts"), None);
+    if st.displays.len() > 1 {
+        for (i, (m, r)) in st.displays.iter().zip(a.cut_top(32.).columns(st.displays.len(), 5.)).enumerate() {
+            let on = m.id == id;
+            let label = if m.primary { tr("Main display").to_string() } else { tr("Display {}").replace("{}", &(i + 1).to_string()) };
+            ui.p.fill(r, 11., if on { c.accent.alpha(0.23) } else { c.card });
+            ui.center(&label, r, 12., 600, if on { c.accent } else { c.dim });
+            ui.spot(r, &label, 11., Act::Open(What::Quick(Quick::Layouts(m.id)))).role = Role::Radio(on);
+        }
+        a.cut_top(12.);
+    }
+    let n = st.wins.iter().filter(|w| w.monitor == id && !w.minimized).count();
+    let n = if (2..=6).contains(&n) { n } else { 5 };
+    for (&k, mut card) in Tiling::ALL.iter().zip(a.cut_top(110.).columns(3, 7.)) {
+        let on = st.cfg.bar.tiling == k;
+        let label = match k {
+            Tiling::Desk => tr("Desk"),
+            Tiling::Rails => tr("Centre and rails"),
+            Tiling::Rows => tr("Rows"),
+        };
+        ui.p.fill(card, 16., if on { c.accent.alpha(0.17) } else { c.card });
+        ui.spot(card, label, 16., Act::TileWindows(id, k)).role = Role::Radio(on);
+        let caption = card.cut_bottom(32.);
+        let preview = if portrait { card.center(50., 72.) } else { card.inset(6., 7.) };
+        for r in k.slots(preview, 3., n) {
+            ui.p.fill(r, 3., if on { c.accent } else { c.text.alpha(0.32) });
+        }
+        ui.center(label, caption.offset(0., -3.), 12., if on { 600 } else { 500 }, if on { c.text } else { c.dim });
+    }
+    a.cut_top(12.);
+    ui.center(tr("Hold Alt while dragging a title bar"), a.cut_top(22.), 12.5, 500, c.text);
+    ui.center(tr("Drag a shared edge to resize adjoining windows"), a.cut_top(20.), 12., 400, c.dim);
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
@@ -230,6 +271,19 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    let title = tr("Tiling");
+    let width = (ui.p.measure(title, 13., 600) + 61.).min(foot.w);
+    let tile = foot.cut_left(width).inset(0., 2.);
+    ui.p.fill(tile, 13., c.card);
+    ui.spot(tile, title, 13., Act::Open(What::Quick(Quick::Layouts(0))));
+    let mut inner = tile.inset(10., 0.);
+    let icon = inner.cut_left(17.).center(17., 14.);
+    ui.p.stroke(icon, 3., 1.4, c.accent);
+    ui.p.fill(rect(icon.x + 7., icon.y, 1.4, icon.h), 0., c.accent);
+    inner.cut_left(7.);
+    ui.p.icon(g::RIGHT, inner.cut_right(11.), 10., c.dim);
+    ui.text(title, inner, 13., 600, c.text);
+    foot.cut_left(8.);
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
         foot.cut_left(6.0);
