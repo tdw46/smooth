@@ -116,11 +116,7 @@ impl LayoutShelf {
         let was_open = self.expanded;
         let hit = self.bounds(width);
         self.expanded = if was_open { hit.inset(-12., -12.) } else { hit }.contains(x, y);
-        self.choice = if self.expanded && was_open {
-            Self::cards(hit).iter().zip(Tiling::ALL).find(|(r, _)| r.contains(x, y)).map(|(_, &k)| k)
-        } else {
-            None
-        };
+        self.choice = if self.expanded && was_open { Self::cards(hit).iter().zip(Tiling::ALL).find(|(r, _)| r.contains(x, y)).map(|(_, &k)| k) } else { None };
     }
 }
 
@@ -527,9 +523,6 @@ impl App {
             return self.pull_caption();
         }
         let Some(mut d) = self.drag_window.take() else { return };
-        if d.adaptive.is_some() && (d.released.is_some() || !pressed() || down(VK_SHIFT) || down(VK_ESCAPE) || wins::foreground() != d.tile.window.h || self.game) {
-            self.layout_shelf(None);
-        }
         let now = Instant::now();
         let Some((w, current)) = d.tile.window.current() else {
             self.layout_shelf(None);
@@ -541,6 +534,7 @@ impl App {
         let cancel = down(VK_ESCAPE) || wins::foreground() != w.h || self.game;
         let native = w.native_loop() != Some(false);
         if cancel {
+            self.layout_shelf(None);
             self.rollback_layout(&mut d);
             self.outline(None);
             if d.owned {
