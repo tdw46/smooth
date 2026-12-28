@@ -594,6 +594,7 @@ Display {} = Ekran {}
 Desk = Masa
 Centre and rails = Orta ve yanlar
 Rows = Satırlar
+Alt-drag to any edge to choose a layout = Düzen seçmek için Alt ile bir kenara sürükleyin
 Hold Alt while dragging a title bar = Alt tuşuyla başlık çubuğunu sürükleyin
 Drag a shared edge to resize adjoining windows = Pencereleri ayarlamak için ortak kenarı sürükleyin
 No resizable windows on this display = Bu ekranda boyutu değiştirilebilen pencere yok

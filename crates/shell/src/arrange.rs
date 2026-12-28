@@ -65,28 +65,32 @@ fn seam(m: &util::Monitor, at: (i32, i32)) -> Option<(i32, i32)> {
     (x >= m.x - margin && x <= right + margin && y >= m.y - margin && y <= bottom + margin).then(|| (x.clamp(m.x, right), y.clamp(m.y, bottom)))
 }
 
-fn layout_zone(work: Rect, point: (f32, f32), gap: f32, last: Option<Tiling>) -> Option<Tiling> {
-    if (point.1 - work.y).min(work.bottom() - point.1) > (work.h * 0.05).clamp(4. * gap, 9. * gap) {
+fn layout_zone(work: Rect, (x, y): (f32, f32), gap: f32, last: Option<Tiling>) -> Option<Tiling> {
+    let radius = (work.w.min(work.h) * 0.05).clamp(4. * gap, 9. * gap);
+    let (x, y) = (x - work.x, y - work.y);
+    let edge = |pos: f32, length: f32| pos.min(length - pos).max(0.);
+    let (dx, dy) = (edge(x, work.w), edge(y, work.h));
+    if dx.min(dy) > radius {
         return None;
     }
-    let u = ((point.0 - work.x) / work.w.max(1.)).clamp(0., 1.);
-    if let Some(k) = last {
-        let index = match k {
-            Tiling::Desk => 0.,
-            Tiling::Rails => 1.,
-            Tiling::Rows => 2.,
+    let mut best = None;
+    let mut distance = f32::INFINITY;
+    for (i, &kind) in Tiling::ALL.iter().enumerate() {
+        let offset = |pos: f32, length: f32| {
+            let third = length / 3.;
+            let start = i as f32 * third;
+            pos - pos.clamp(start, start + third)
         };
-        if (u - (index + 0.5) / 3.).abs() <= 1. / 6. + 0.015 {
-            return Some(k);
+        let horizontal = dy.hypot(offset(x, work.w));
+        let vertical = dx.hypot(offset(y, work.h));
+        let d = horizontal.min(vertical);
+        let score = if Some(kind) == last { d - gap * 0.65 } else { d };
+        if d <= radius && score < distance {
+            best = Some(kind);
+            distance = score;
         }
     }
-    Some(if u < 1. / 3. {
-        Tiling::Desk
-    } else if u < 2. / 3. {
-        Tiling::Rails
-    } else {
-        Tiling::Rows
-    })
+    best
 }
 
 pub struct Adaptive {
@@ -660,6 +664,17 @@ mod tests {
         apply(&[(tile, restored)]);
         sizes.forget(tile.window.h);
         assert!(sizes.current(tile.window.h).is_none());
+        let tiles = [batch[0].0, batch[1].0];
+        let point = |fraction: f32| if work.w >= work.h { (work.x + fraction * work.w, work.cy()) } else { (work.cx(), work.y + fraction * work.h) };
+        let mut split = Plan::new(&tiles, work, (8. * m.scale).round(), Tiling::Rails, Some(point(0.02))).unwrap();
+        for (fraction, side, larger) in [(0.02, 0, false), (0.45, 0, true), (0.55, 1, true), (0.98, 1, false)] {
+            split.follow(point(fraction));
+            assert_eq!(split.order[side], 0);
+            let r = split.slots[side];
+            let other = split.slots[1 - side];
+            assert_eq!(r.w * r.h > other.w * other.h, larger);
+            apply(&split.targets(&tiles));
+        }
         apply(&batch);
         let before = layout(&pair, work);
         let participants = [before[0].0, before[1].0];

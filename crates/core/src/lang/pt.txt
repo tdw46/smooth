@@ -595,6 +595,7 @@ Display {} = Tela {}
 Desk = Mesa
 Centre and rails = Centro e lados
 Rows = Linhas
+Alt-drag to any edge to choose a layout = Arraste com Alt até uma borda para escolher o layout
 Hold Alt while dragging a title bar = Arraste a barra de título segurando Alt
 Drag a shared edge to resize adjoining windows = Arraste a borda comum para ajustar as janelas
 No resizable windows on this display = Nenhuma janela redimensionável nesta tela

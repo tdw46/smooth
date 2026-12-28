@@ -592,6 +592,7 @@ Display {} = Écran {}
 Desk = Bureau
 Centre and rails = Centre et côtés
 Rows = Rangées
+Alt-drag to any edge to choose a layout = Alt + glisser vers un bord pour choisir la disposition
 Hold Alt while dragging a title bar = Faites glisser la barre de titre avec Alt
 Drag a shared edge to resize adjoining windows = Déplacez le bord commun pour ajuster les fenêtres
 No resizable windows on this display = Aucune fenêtre redimensionnable sur cet écran

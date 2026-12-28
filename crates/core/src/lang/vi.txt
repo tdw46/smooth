@@ -595,6 +595,7 @@ Display {} = Màn hình {}
 Desk = Bàn
 Centre and rails = Giữa và hai bên
 Rows = Hàng
+Alt-drag to any edge to choose a layout = Giữ Alt và kéo đến cạnh để chọn bố cục
 Hold Alt while dragging a title bar = Giữ Alt khi kéo thanh tiêu đề
 Drag a shared edge to resize adjoining windows = Kéo cạnh chung để đổi kích thước các cửa sổ
 No resizable windows on this display = Không có cửa sổ nào có thể đổi kích thước trên màn hình này
