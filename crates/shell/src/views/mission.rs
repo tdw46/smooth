@@ -30,17 +30,22 @@ pub struct Picker {
     pub fade: (f32, f32),
 }
 
+fn content(screen: Rect) -> Rect {
+    let mut area = screen.inset(20., 0.);
+    area.cut_bottom(16.);
+    area
+}
+
 impl Picker {
     pub fn new(screen: Rect, count: usize) -> Self {
-        let mut windows = screen.inset(20., 16.);
+        let mut windows = content(screen);
         windows.cut_top(super::spaces::HEADER);
-        let row = windows.cut_top((windows.h * 0.178).clamp(82., 162.));
-        windows.cut_top(18.);
-        let capacity = (((row.w - 110.) / 154.).floor() as usize).max(1);
+        let capacity = (((windows.w - 110.) / 154.).floor() as usize).max(1);
         let visible = count.min(capacity);
-        let pitch = ((row.w - 100.) / visible.max(1) as f32).clamp(48., 214.);
-        let h = (pitch * 0.52).min(row.h - 36.).max(0.);
-        let row = row.center(pitch * visible as f32 + 54., h + 36.);
+        let pitch = ((windows.w - 100.) / visible.max(1) as f32).clamp(48., 214.);
+        let h = (pitch * 0.52).min((windows.h * 0.178).clamp(82., 162.) - 36.);
+        let row = windows.cut_top(h + 36.).center(pitch * visible as f32 + 54., h + 36.);
+        windows.cut_top(18.);
         let fraction = |y: f32| ((y - screen.y) / screen.h.max(1.)).clamp(0., 1.);
         let edge = row.y + h;
         let feather = (screen.h * 0.16).clamp(108., 216.);
@@ -178,7 +183,7 @@ pub fn draw(ui: &mut Ui) {
         false,
     );
     let strip = ui.out.thumbs.len();
-    let mut shelf = ui.p.area().inset(20., 16.);
+    let mut shelf = content(ui.p.area());
     let top = shelf.y;
     super::spaces::draw(ui, &mut shelf);
     let extra = shelf.y - top - super::spaces::HEADER;
@@ -334,6 +339,7 @@ mod tests {
     fn spread_is_centered_and_staggered_even_for_matching_windows() {
         for (w, h) in [(1920., 1080.), (2752., 1152.), (900., 1600.)] {
             let picker = Picker::new(rect(0., 0., w, h), 3);
+            assert_eq!(picker.row.y, 36.);
             assert!((picker.fade.0 * h - picker.row.y - picker.h).abs() < 0.01);
             let span = (picker.fade.1 - picker.fade.0) * h;
             assert!(picker.fade.1 * h > picker.windows.y && picker.fade.1 < 0.4);
