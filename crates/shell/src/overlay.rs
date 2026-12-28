@@ -413,6 +413,22 @@ impl Overlay {
             panel = shown.panel.clone();
         }
         let was_overview = self.sheet.as_ref().is_some_and(|s| s.what == What::Overview);
+        if dirty == views::topic::SHELF
+            && st.shelf.mode == crate::shelf::Mode::Browse
+            && overview
+            && was_overview
+            && st.mission.flight.is_none()
+            && self.transit.is_none()
+            && shown.cargo.is_none()
+            && self.lift.is_none()
+        {
+            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+            if let Some(sheet) = &mut self.sheet {
+                let bottom = views::mission::Picker::new(sheet.rect, st.mission.data.desktops.len()).strip_bottom();
+                sheet.page.paint_controls(&cx, &What::Overview, sheet.rect, bottom)?;
+            }
+            return self.overview(st, motion, false, false, true, true);
+        }
         let start = overview && !was_overview;
         let end = !overview && was_overview;
         if (overview || panel.is_some() || shown.cargo.is_some()) && self.dock.take().is_some() {
@@ -623,7 +639,7 @@ impl Overlay {
             self.thumbs.reset_scale();
         }
         if overview || end {
-            self.overview(st, motion, start, end, panel.is_some())?;
+            self.overview(st, motion, start, end, panel.is_some(), dirty & views::topic::SHELF != 0)?;
             if overview && st.mission.flight.is_none() {
                 if let Some(c) = shown.cargo {
                     self.drag_preview(st, c)?;
@@ -724,7 +740,7 @@ impl Overlay {
         Ok(())
     }
 
-    fn overview(&mut self, st: &State, motion: Motion, start: bool, end: bool, another: bool) -> Result<()> {
+    fn overview(&mut self, st: &State, motion: Motion, start: bool, end: bool, another: bool, shelf: bool) -> Result<()> {
         self.thumbs_at = None;
         self.thumbs_for.clear();
         let now = Instant::now();
@@ -815,8 +831,10 @@ impl Overlay {
         if let Some(s) = spring.filter(|_| start || recover) {
             self.thumbs.show_moving(&list, 9. * self.scale, &origins, s, Travel::Open);
             self.started = Some(Instant::now());
-        } else {
+        } else if !shelf || !self.thumbs.reflow(&list) {
             self.thumbs.show(&list, 9. * self.scale);
+        } else if st.shelf.moving() {
+            return Ok(());
         }
         if let Some(sheet) = &self.sheet {
             let offset = sheet.rect;
@@ -1713,6 +1731,17 @@ mod tests {
         overlay.refresh(&st, motion, &shown, crate::views::topic::VIEW).unwrap();
         assert_eq!(control(&overlay, A::Toggle), Some(chip));
         assert!(desktop(&overlay).y > row.y);
+        for ms in [65, 80, 100, 130, 170, 240, 330, 460, 600] {
+            st.shelf.advance(now + Duration::from_millis(ms));
+            overlay.refresh(&st, motion, &shown, crate::views::topic::SHELF).unwrap();
+            let current = overlay.wanted_pictures();
+            assert_eq!(current.len(), before.len());
+            assert!(overlay.thumbs.shows(&current));
+            assert_eq!(control(&overlay, A::Toggle), Some(chip));
+            assert!(desktop(&overlay).y > row.y);
+        }
+        assert!(!overlay.thumbs.reflow(&[]));
+        assert!(overlay.thumbs.shows(&overlay.wanted_pictures()));
         assert!(!st.shelf.drag_over(None, motion, now));
         assert!(!st.shelf.advance(now + Duration::from_secs(2)));
         assert!(st.shelf.expanded);

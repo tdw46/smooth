@@ -40,6 +40,7 @@ pub enum Msg {
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
+    ShelfFrame,
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),

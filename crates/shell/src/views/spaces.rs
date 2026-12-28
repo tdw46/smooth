@@ -244,8 +244,13 @@ fn edit(ui: &mut Ui, mut row: Rect, mode: Mode) {
 }
 
 pub const HEADER: f32 = 36.;
+const MAX_HEIGHT: f32 = 122.;
+const STATUS_HEIGHT: f32 = 22.;
+const SESSION_HEIGHT: f32 = 56.;
+const GAP: f32 = 10.;
+pub const MAX_TRAVEL: f32 = MAX_HEIGHT + STATUS_HEIGHT + SESSION_HEIGHT + GAP;
 
-pub fn draw(ui: &mut Ui, area: &mut Rect) {
+pub fn draw(ui: &mut Ui, mut area: Rect) -> f32 {
     let st = ui.st;
     let c = ui.c;
     let shelf = &st.shelf;
@@ -259,8 +264,8 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     let toggle = ui.spot(chip, label, 16., Act::Shelf(A::Toggle));
     toggle.glow = None;
     toggle.role = Role::Toggle(shelf.expanded);
-    if shelf.amount <= 0.001 {
-        return;
+    if shelf.amount <= 0. {
+        return 0.;
     }
     let width = area.w.min(1540.);
     let extra = usize::from(st.cfg.spaces.len() < 9);
@@ -276,21 +281,20 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
         total as f32 * 173. + 20. + if paged { 60. } else { 0. }
     };
     let status = !shelf.status.is_empty() || st.spaces.silenced.is_some();
-    let h = (ui.ctx.h * 0.126).clamp(96., 122.) + if status { 22. } else { 0. };
+    let h = (ui.ctx.h * 0.126).clamp(96., MAX_HEIGHT) + if status { STATUS_HEIGHT } else { 0. };
     let session = shelf.mode == Mode::Browse && !st.spaces.session.previous().is_empty();
-    let h = h + if session { 56. } else { 0. };
+    let h = h + if session { SESSION_HEIGHT } else { 0. };
     let w = width.min(if session { ideal.max(404.) } else { ideal });
     let full = rect(area.cx() - w / 2., area.y, w, h);
     let shown = (h * shelf.amount).max(0.);
-    area.cut_top((h + 10.) * shelf.amount);
     let start = ui.out.spots.len();
-    ui.p.clip(rect(full.x - 10., full.y - 9., w + 20., shown + 9. + if shelf.amount >= 1. { 10. } else { 0. }));
+    ui.p.clip(rect(full.x - 10., full.y - 9., w + 20., shown + 9. + 10. * shelf.amount.clamp(0., 1.)));
     glass(ui, full, 23., false);
     ui.spot(full, "Spaces", 23., Act::None).glow = None;
     let mut row = full.inset(7., 10.);
     if session {
         use crate::spaces::Command as C;
-        let mut band = row.cut_top(56.).inset(5., 0.);
+        let mut band = row.cut_top(SESSION_HEIGHT).inset(5., 0.);
         band.cut_bottom(6.);
         ui.p.fill(band, 14., c.accent.alpha(0.13));
         band = band.inset(9., 0.);
@@ -304,7 +308,7 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
         ui.text(&st.spaces.session.names(), rect(band.x, band.y + 25., band.w, 18.), 12., 400, c.dim);
     }
     if status {
-        let mut status = row.cut_bottom(22.);
+        let mut status = row.cut_bottom(STATUS_HEIGHT);
         if st.spaces.silenced.is_some() {
             ui.button(status.cut_right(96.), Some(g::BELL), tr("Resume"), Kind::Quiet, Act::Shelf(A::Resume));
         }
@@ -319,4 +323,5 @@ pub fn draw(ui: &mut Ui, area: &mut Rect) {
     for s in &mut ui.out.spots[start..] {
         s.r.h = s.r.h.min((full.y + shown - s.r.y).max(0.));
     }
+    h + GAP
 }

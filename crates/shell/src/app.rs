@@ -1122,6 +1122,11 @@ impl App {
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
+            Msg::ShelfFrame => {
+                if self.st.shelf.moving() {
+                    self.shelf_frame();
+                }
+            }
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.

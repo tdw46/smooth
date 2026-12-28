@@ -85,6 +85,11 @@ pub fn run(args: &[String]) -> Result<()> {
                 ];
                 st.shelf.expanded = mode != "closed";
                 st.shelf.amount = if st.shelf.expanded { 1. } else { 0. };
+                if let Some(ms) = val("elapsed").and_then(|v| v.parse::<u32>().ok()) {
+                    if let Some(spring) = smooth_motion::Motion::default().overview() {
+                        st.shelf.amount = spring.sample(1. - st.shelf.amount, 0., st.shelf.amount, ms as f32 / 1000.).0.clamp(0., 1.06);
+                    }
+                }
                 match mode {
                     "menu" => st.shelf.mode = crate::shelf::Mode::Options(2),
                     "drop" => st.shelf.target = Some(2),

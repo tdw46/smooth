@@ -51,6 +51,7 @@ pub struct Shelf {
     pub target: Option<u8>,
     pub glass: crate::views::spaces::Cache,
     spring: Option<Animated>,
+    clock: Option<std::sync::mpsc::SyncSender<()>>,
 }
 
 impl Shelf {
@@ -72,6 +73,31 @@ impl Shelf {
         false
     }
 
+    fn request_frame(&mut self, link: &crate::jobs::Link) -> bool {
+        use std::sync::mpsc::{sync_channel, TrySendError};
+        use std::time::Duration;
+        if self.clock.is_none() {
+            let (tx, rx) = sync_channel(1);
+            let link = link.clone();
+            let run = move || {
+                while rx.recv().is_ok() {
+                    let start = Instant::now();
+                    if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || start.elapsed() < Duration::from_millis(1) {
+                        std::thread::sleep(Duration::from_millis(8));
+                    }
+                    link.send(crate::jobs::Msg::ShelfFrame);
+                }
+            };
+            if std::thread::Builder::new().name("Spaces frames".into()).spawn(run).is_err() {
+                return false;
+            }
+            self.clock = Some(tx);
+        }
+        !matches!(self.clock.as_ref().unwrap().try_send(()), Err(TrySendError::Disconnected(_)))
+    }
+    pub(crate) fn moving(&self) -> bool {
+        self.spring.is_some()
+    }
     pub(crate) fn advance(&mut self, now: Instant) -> bool {
         let Some(s) = &self.spring else { return false };
         if s.settled(now) {
@@ -80,6 +106,7 @@ impl Shelf {
                 self.hold = None;
             }
             self.spring = None;
+            self.clock = None;
             false
         } else {
             self.amount = s.value(now).clamp(0., 1.06);
@@ -118,10 +145,12 @@ impl App {
     }
 
     pub fn shelf_frame(&mut self) {
+        self.cancel(Tick::Shelf);
         if self.st.shelf.advance(Instant::now()) {
-            self.after(Tick::Shelf, 15)
+            let paced = self.st.shelf.request_frame(&self.link);
+            self.after(Tick::Shelf, if paced { 40 } else { 8 });
         }
-        self.dirty |= topic::VIEW;
+        self.dirty |= topic::SHELF;
     }
 
     pub fn shelf_hover(&mut self, over: Option<Action>) {

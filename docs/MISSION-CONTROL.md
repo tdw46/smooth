@@ -20,7 +20,7 @@ Run the workspace tests and Clippy. The ignored tests named `native_desktop_snap
 
 ## Spaces
 
-Open Mission Control and click **Spaces ⌄**. The label stays fixed while the glass row opens and the spread makes room. The row starts collapsed on every visit. Dragging an app preview over the label also opens it. You can move off the label and onto a layout without losing the drag.
+Open Mission Control and click **Spaces ⌄**. The label stays fixed while the glass row opens and the spread makes room. The row starts collapsed on every visit. Opening or closing it keeps windows in their existing rows. The desktop strip and live previews follow the same spring, paced by the Windows compositor. Reduced motion snaps directly to the target. Dragging an app preview over the label also opens it. You can move off the label and onto a layout without losing the drag.
 
 - With [session saving](REFRACT-PLAN.md#resume-previous-session) enabled, **Previous session** appears above the layouts when a prior sign-in has windows available. Restore is explicit and uses none of the nine slots.
 - **Save current space** preselects up to nine restored, resizable windows on the active Windows desktop. Click windows to change the selection. Right-click a window to make it primary. Enter a name, optionally enable Quiet and press Save or Enter.
@@ -29,7 +29,7 @@ Open Mission Control and click **Spaces ⌄**. The label stays fixed while the g
 - Right-click a layout to rename, update, duplicate or delete it. Update starts with the current arrangement and keeps explicit folders and links. Review the selection before saving. Delete requires confirmation and leaves apps running.
 - Escape cancels a drag or edit, collapses the row, then dismisses Mission Control. Reduced motion makes expansion instant. The glass uses a cached sample of each display's wallpaper.
 
-The render command accepts `--render mission out.png spaces=open windows=3`. Use `closed`, `new`, `menu` or `drop` for the other sample states. The native overview fixture checks the label, animated layout, drop regions, right-click controls and pagination.
+The render command accepts `--render mission out.png spaces=open windows=3`. Add `elapsed=90` to sample the default spring 90 milliseconds into opening or closing. Use `closed`, `new`, `menu` or `drop` for the other sample states. The native overview fixture checks the label, animated layout, drop regions, right-click controls and pagination.
 
 ## Attribution
 

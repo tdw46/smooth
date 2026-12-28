@@ -37,6 +37,10 @@ fn content(screen: Rect) -> Rect {
 }
 
 impl Picker {
+    pub fn strip_bottom(&self) -> f32 {
+        self.windows.y + super::spaces::MAX_TRAVEL * 1.06
+    }
+
     pub fn new(screen: Rect, count: usize) -> Self {
         let mut windows = content(screen);
         windows.cut_top(super::spaces::HEADER);
@@ -183,27 +187,23 @@ pub fn draw(ui: &mut Ui) {
         false,
     );
     let strip = ui.out.thumbs.len();
-    let mut shelf = content(ui.p.area());
-    let top = shelf.y;
-    super::spaces::draw(ui, &mut shelf);
-    let extra = shelf.y - top - super::spaces::HEADER;
-    picker.row = picker.row.offset(0., extra);
-    if st.shelf.hold.is_none() {
-        area.cut_top(extra);
-    }
+    let extent = super::spaces::draw(ui, content(ui.p.area()));
+    picker.row = picker.row.offset(0., extent * st.shelf.amount);
+    let amount = st.shelf.hold.unwrap_or(st.shelf.amount);
     desktop_strip(ui, &picker);
     ui.out.thumbs[strip..].reverse();
     let windows = ui.out.thumbs.len();
     let data = &st.mission.data;
     if st.mission.error {
-        ui.center("Windows could not apply that change", area.cut_top(24.), 13., 500, c.text);
+        ui.center("Windows could not apply that change", area.cut_top(24.).offset(0., extent * amount), 13., 500, c.text);
     }
     let local: Vec<_> = st.wins.iter().filter(|w| w.monitor == ui.ctx.monitor || (w.monitor == 0 && ui.ctx.monitor == st.monitor)).collect();
     let frames: Vec<_> = local.iter().map(|w| data.frames.iter().find(|f| f.0 == w.hwnd).map_or(rect(0., 0., 960., 640.), |f| f.1)).collect();
     if frames.is_empty() {
         return;
     }
-    let slots = spread(&frames, area);
+    let mut slots = spread(&frames, area);
+    make_room(&mut slots, area, extent, amount);
     for ((w, slot), f) in local.iter().zip(slots).zip(&frames) {
         let head = 41f32.min(slot.h * 0.30);
         let k = ((slot.h - head) / f.h).min(slot.w / f.w);
@@ -234,6 +234,22 @@ pub fn draw(ui: &mut Ui) {
 
 fn spread(frames: &[Rect], area: Rect) -> Vec<Rect> {
     overview_targets(frames, area.inset(area.w * 0.036, area.h * 0.052), 26.)
+}
+
+fn make_room(slots: &mut [Rect], area: Rect, extent: f32, amount: f32) {
+    if amount <= 0. || extent <= 0. {
+        return;
+    }
+    let height = slots.iter().map(|r| 2. * (r.bottom() - area.cy())).fold(1., f32::max);
+    let travel = extent.min(area.h.max(0.) * 0.85);
+    let target = ((area.h - travel) * (1. - 2. * 0.052) / height).clamp(0., 1.);
+    let scale = 1. + (target - 1.) * amount;
+    for r in slots {
+        r.x = area.cx() + (r.x - area.cx()) * scale;
+        r.y = area.cy() + travel * amount * 0.5 + (r.y - area.cy()) * scale;
+        r.w *= scale;
+        r.h *= scale;
+    }
 }
 
 fn stagger(index: usize, count: usize) -> f32 {
@@ -335,6 +351,30 @@ fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shelf_keeps_rows_and_interpolates_every_preview_from_its_home() {
+        for (w, h) in [(1920., 1080.), (3440., 1440.), (900., 1600.), (1280., 720.)] {
+            let area = Picker::new(rect(0., 0., w, h), 3).windows;
+            for n in 1..=20 {
+                let frames: Vec<_> = (0..n).map(|i| rect((i % 4) as f32 * 448., (i / 4) as f32 * 310., if i % 3 == 0 { 450. } else { 1100. }, 620.)).collect();
+                let home = spread(&frames, area);
+                let mut open = home.clone();
+                make_room(&mut open, area, 210., 1.);
+                for step in (0..=53).chain((0..53).rev()) {
+                    let t = step as f32 / 50.;
+                    let mut current = home.clone();
+                    make_room(&mut current, area, 210., t);
+                    for ((a, b), r) in home.iter().zip(&open).zip(current) {
+                        for (start, end, actual) in [(a.x, b.x, r.x), (a.y, b.y, r.y), (a.w, b.w, r.w), (a.h, b.h, r.h)] {
+                            assert!((start + (end - start) * t - actual).abs() < 0.002);
+                        }
+                        assert!(r.y >= area.y + 210. * t - 0.01 && r.bottom() <= area.bottom() + 0.01);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn spread_is_centered_and_staggered_even_for_matching_windows() {
         for (w, h) in [(1920., 1080.), (2752., 1152.), (900., 1600.)] {

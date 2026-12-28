@@ -314,15 +314,7 @@ impl Page {
                 self.drop_part(&f.visual);
             }
         }
-        let mut out = Out::default();
-        self.chrome.paint(at.w, at.h, k, |p| {
-            let mut ui = Ui::new(p, cx.st, cx.ctx);
-            views::draw(&mut ui, w);
-            out = ui.out;
-        })?;
-        self.out = out;
-        self.parts(cx)?;
-        self.sprites(cx)?;
+        self.paint_controls(cx, w, at, at.h)?;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
@@ -361,6 +353,18 @@ impl Page {
             self.focus(cx, w, None)?;
         }
         Ok(())
+    }
+
+    pub fn paint_controls(&mut self, cx: &Cx, w: &What, at: Rect, bottom: f32) -> Result<()> {
+        let mut out = Out::default();
+        self.chrome.paint_top(at.w, at.h, cx.scale, bottom, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            views::draw(&mut ui, w);
+            out = ui.out;
+        })?;
+        self.out = out;
+        self.parts(cx)?;
+        self.sprites(cx)
     }
 
     fn parts(&mut self, cx: &Cx) -> Result<()> {
