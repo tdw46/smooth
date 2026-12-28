@@ -460,6 +460,7 @@ impl App {
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
+                self.st.volume_held = slot == Slot::Bar(Island::Pill) && *s == Slide::Volume;
                 let thick = spot.r.h > 26.0;
                 self.slide(s, r, thick, x);
                 Grab::Slide(s.clone(), r, thick)
@@ -672,6 +673,9 @@ impl App {
         }
     }
     fn slide_end(&mut self, s: &Slide) {
+        if *s == Slide::Volume && std::mem::take(&mut self.st.volume_held) {
+            self.volume_shown();
+        }
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));

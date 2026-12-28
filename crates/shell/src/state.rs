@@ -425,6 +425,7 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub volume_held: bool,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -515,6 +516,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            volume_held: false,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -632,7 +634,7 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.volume_held || self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -737,6 +739,16 @@ mod tests {
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }
+    #[test]
+    fn volume_capture_outlasts_the_toast() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.volume_until = Some(Instant::now());
+        st.volume_held = true;
+        assert_eq!(st.pill(), Pill::Volume);
+        st.volume_held = false;
+        assert_ne!(st.pill(), Pill::Volume);
+    }
+
     #[test]
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

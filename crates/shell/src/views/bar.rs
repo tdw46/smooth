@@ -557,6 +557,19 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+fn pill_slider(ui: &mut Ui, r: Rect, value: f32, tint: Color, label: &str, action: Slide) {
+    let v = value.clamp(0., 1.);
+    let b = r.center(r.w, 6.);
+    ui.p.fill(b, 3., ui.c.track);
+    if v > 0. {
+        ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.), b.h), 3., tint);
+    }
+    let spot = ui.spot(r.center(r.w, 26.), label, 10., Act::Slide(action));
+    spot.role = Role::Slider;
+    spot.glow = None;
+    spot.value = v;
+}
+
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
@@ -620,6 +633,10 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(14.0);
+            if t.can_seek && t.duration > 0. {
+                f.add(86., |ui, r| pill_slider(ui, r, (t.now() / t.duration) as f32, music_color(st), tr("Position"), Slide::Seek));
+                f.gap(12.);
+            }
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);
         }
@@ -741,11 +758,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(16.0);
             f.icon(volume_glyph(st), 16.0, c.text);
             f.gap(12.0);
-            f.add(130.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
-            });
+            f.add(130., |ui, r| pill_slider(ui, r, v, c.accent, tr("Volume"), Slide::Volume));
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);

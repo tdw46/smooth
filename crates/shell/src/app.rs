@@ -561,7 +561,7 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if playing && (home || (self.st.pill() == Pill::Media && self.st.track.as_ref().is_some_and(|t| t.can_seek))) {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -1022,6 +1022,13 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
+                if matches!(self.grab, crate::input::Grab::Slide(Slide::Seek, ..)) {
+                    if t.as_ref().zip(st.track.as_ref()).is_some_and(|(next, old)| next.app == old.app && next.title == old.title && next.can_seek && next.duration == old.duration) {
+                        return;
+                    }
+                    self.grab = crate::input::Grab::None;
+                    win::capture(None);
+                }
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -1690,7 +1697,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_held || st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
