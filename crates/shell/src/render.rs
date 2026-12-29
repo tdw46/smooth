@@ -185,6 +185,60 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 .collect();
             What::Home
         }
+        "clock" | "timers" | "timer-running" | "alarms" | "alarm-editor" | "downloads" | "download-sources" | "activity-bar" | "alarm-ringing" => {
+            use crate::clock::Page;
+            use os::downloads::Transfer;
+            use smooth_core::alarms::{Alarm, Repeat};
+            st.now = st.day.at(609) + 37;
+            if name == "timer-running" {
+                st.code = None;
+            }
+            if st.cfg.general.clock == smooth_core::config::Clock::Auto {
+                st.cfg.general.clock = smooth_core::config::Clock::H12;
+            }
+            st.timer = (name == "timer-running").then(|| Timer { total: 900, ends: std::time::Instant::now() + std::time::Duration::from_secs(628), paused: None, focus: false });
+            let clock = &mut st.clock_panel;
+            clock.cfg.alarms = [(450, Repeat::Weekdays, true), (570, Repeat::Weekends, false), (1095, Repeat::Daily, true)]
+                .map(|(minute, repeat, on)| {
+                    let mut a = Alarm { minute, repeat, next: None };
+                    a.set(st.now, on);
+                    a
+                })
+                .to_vec();
+            clock.draft = clock.cfg.alarms[0];
+            clock.cfg.browsers = true;
+            clock.cfg.steam = true;
+            clock.cfg.torrents = true;
+            clock.data.available = [true, true, true];
+            clock.data.rows =
+                [("Edge", "Mountain light.zip", 650, 800, 12, Some(13)), ("Steam", "Sunset Valley", 6170, 10000, 36, Some(107)), ("qBittorrent", "Ubuntu Desktop.iso", 1120, 2800, 0, None)]
+                    .into_iter()
+                    .map(|(source, name, n, total, v, eta)| Transfer {
+                        source,
+                        name: name.into(),
+                        bytes: n * 1048576u64,
+                        total: total * 1048576u64,
+                        speed: v * 1048576u64,
+                        eta,
+                        paused: v == 0,
+                        ..Default::default()
+                    })
+                    .collect();
+            clock.page = Some(match name {
+                "clock" => Page::Local,
+                "timers" | "timer-running" => Page::Timers,
+                "alarm-editor" => Page::Editor,
+                "downloads" => Page::Downloads,
+                "download-sources" => Page::Sources,
+                "alarm-ringing" => {
+                    clock.cfg.ringing = Some(st.now);
+                    return Some(vec![]);
+                }
+                "activity-bar" => return Some(vec![]),
+                _ => Page::Alarms,
+            });
+            What::Home
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -794,6 +848,67 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, bottom: bool) -> 
         }
     })?;
     Ok((pw, ph, px))
+}
+
+#[test]
+#[ignore = "requires a Windows graphics session"]
+fn native_clock_actions() -> Result<()> {
+    use crate::clock::{Action as A, Page};
+    let _queue = unsafe {
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
+        CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?
+    };
+    let gfx = Gfx::new()?;
+    for dark in [true, false] {
+        let mut st = demo(dark, None, None);
+        st.cfg.general.clock = if dark { smooth_core::config::Clock::H24 } else { smooth_core::config::Clock::H12 };
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080. };
+        for (name, what, expected) in [
+            ("home", What::Home, A::Show(Page::Local)),
+            ("clock", What::Home, A::Show(Page::Alarms)),
+            ("timers", What::Home, A::Roll(60, 1)),
+            ("timer-running", What::Home, A::Show(Page::Local)),
+            ("alarms", What::Home, A::Edit(None)),
+            ("alarm-editor", What::Home, A::Save),
+            ("downloads", What::Home, A::Show(Page::Sources)),
+            ("download-sources", What::Home, A::Source(2)),
+            ("activity-bar", What::Island(Island::Status), A::Show(Page::Downloads)),
+            ("alarm-ringing", What::Island(Island::Pill), A::Dismiss(true)),
+        ] {
+            pick(&mut st, name).unwrap();
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+            gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1., |p| {
+                let out = view(p, &st, ctx, &what, rect(0., 0., w, h));
+                assert!(out.spots.iter().any(|s| matches!(s.act,Act::Clock(v) if v==expected)), "{name}");
+                for spot in out.spots.iter().filter(|s| matches!(s.act, Act::Clock(_))) {
+                    assert!(spot.r.x >= 0. && spot.r.y >= 0. && spot.r.bottom() <= h + 0.1 && spot.r.right() <= w + 0.1, "{name} {}", spot.label);
+                }
+                if name == "alarms" || name == "downloads" {
+                    let (body, content) = out.body.unwrap();
+                    assert!(content <= body.h, "{name} {content} {}", body.h);
+                }
+                if name == "home" {
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::Focus)));
+                }
+                if name == "timers" {
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::Timer(900))));
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::Clock(A::Preset(1800)))));
+                }
+                if name == "timer-running" {
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::TimerPause)));
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::TimerStop)));
+                    assert_eq!(st.pill(), Pill::Timer);
+                }
+                if name == "alarm-editor" {
+                    assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::Clock(A::Roll(720, _)))), !st.h24());
+                }
+                if name == "alarm-ringing" {
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::Clock(A::Dismiss(false)))));
+                }
+            })?;
+        }
+    }
+    Ok(())
 }
 
 #[test]

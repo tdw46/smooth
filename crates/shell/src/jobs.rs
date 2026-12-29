@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    Downloads([bool; 3], os::downloads::Snapshot),
     Desktops(crate::desktops::Reply),
     DesktopBackgrounds(crate::desktops::Backgrounds),
     Key(os::keys::Key),

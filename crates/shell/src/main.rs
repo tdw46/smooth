@@ -5,6 +5,7 @@ mod app_motion;
 mod arrange;
 mod calculator;
 mod clips;
+mod clock;
 mod desktops;
 mod drop;
 mod features;

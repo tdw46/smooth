@@ -20,6 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
+    Clock(i64, i64, f32, i64),
     None,
     /// Pressed on a place; it counts when released on the same one.
     Press {
@@ -226,6 +227,23 @@ impl App {
                     }
                     _ => {}
                 }
+            }
+            Grab::Clock(unit, tap, start, previous) => {
+                let (unit, tap, start, previous) = (*unit, *tap, *start, *previous);
+                let raw = (start - y) / crate::clock::PITCH;
+                let raw = if unit == 720 {
+                    let pos = (self.st.clock_panel.draft.minute / 720 - previous) as f32;
+                    raw.clamp(-pos - 0.22, 1.22 - pos)
+                } else {
+                    raw
+                };
+                let count = raw.round() as i64;
+                let h24 = self.st.h24();
+                let c = &mut self.st.clock_panel;
+                c.roll(unit, count - previous, h24);
+                c.spin = Some((unit, smooth_motion::Animated::new(count as f32 - raw)));
+                self.grab = Grab::Clock(unit, if (start - y).abs() > 4. { 0 } else { tap }, start, count);
+                self.dirty |= topic::VIEW;
             }
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
@@ -480,6 +498,7 @@ impl App {
         }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
+            (Act::Clock(crate::clock::Action::Roll(unit, tap)), Button::Left) => Grab::Clock(*unit, *tap, y, 0),
             (Act::Slide(s), Button::Left) => {
                 self.st.volume_held = slot == Slot::Bar(Island::Pill) && matches!(s, Slide::Volume | Slide::App(_));
                 let thick = spot.r.h > 26.0;
@@ -541,6 +560,7 @@ impl App {
         }
         win::capture(None);
         match grab {
+            Grab::Clock(unit, tap, ..) => self.clock_action(crate::clock::Action::Roll(unit, tap), self.screens[n].m.id),
             Grab::Press { win, slot, place, pressed, target, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
@@ -625,6 +645,10 @@ impl App {
         }
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
+            Grab::Clock(..) => {
+                self.st.clock_panel.spin = None;
+                self.dirty |= topic::CLOCK;
+            }
             Grab::Press { win, slot, place, .. } => {
                 if let Some(n) = self.index(win) {
                     self.squeeze(n, slot, false);
@@ -766,6 +790,15 @@ impl App {
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         let act = place.and_then(|p| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone());
         match act {
+            Some(Act::Clock(crate::clock::Action::Roll(unit, _))) => {
+                self.turned += delta;
+                let steps = self.turned / 120;
+                if steps != 0 {
+                    self.turned -= steps * 120;
+                    self.clock_action(crate::clock::Action::Roll(unit, -i64::from(steps.clamp(-12, 12))), self.screens[n].m.id);
+                }
+                return;
+            }
             Some(Act::App(id)) if slot == Slot::Bar(Island::Apps) => return self.wheel_app(id, self.screens[n].m.id, delta),
             Some(Act::Slide(Slide::App(id))) | Some(Act::MuteApp(id, _)) => {
                 if let Some(s) = self.st.sound.sessions.iter().find(|s| s.id == id) {
@@ -1035,6 +1068,9 @@ impl App {
                     _ => {}
                 }
             }
+        }
+        if k == VK_ESCAPE && !menu && self.panel() == Some(&What::Home) && self.st.clock_panel.page.is_some() {
+            return self.clock_action(crate::clock::Action::Back, self.here());
         }
         if k == VK_ESCAPE && !menu && self.panel() == Some(&What::Home) && self.st.music.tab.is_some() {
             return self.music_action(crate::music::Action::Show(None));

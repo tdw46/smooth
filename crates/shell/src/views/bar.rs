@@ -111,6 +111,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
+            Pill::Timer => ("Timers".into(), Act::Clock(crate::clock::Action::Show(crate::clock::Page::Timers))),
+            Pill::Alarm => ("Alarm".into(), Act::Clock(crate::clock::Action::Show(crate::clock::Page::Alarms))),
             Pill::Session => (tr("Previous session").into(), Act::Open(What::Settings(Page::Spaces))),
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
@@ -311,6 +313,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if !st.clock_panel.data.rows.is_empty() {
+                let n = st.clock_panel.data.rows.len();
+                chunk(f, "Downloads", format!("{n} active"), Act::Clock(crate::clock::Action::Show(crate::clock::Page::Downloads)), &mut |f| {
+                    f.add(24., |ui, r| super::clock::download_ring(ui, r, st.clock_panel.progress(), c.accent));
+                });
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
@@ -648,6 +656,21 @@ fn pill(f: &mut Flow, st: &State) {
             }
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);
+        }
+        Pill::Alarm => {
+            f.gap(14.);
+            f.icon(g::BELL, 16., c.accent);
+            f.gap(8.);
+            f.text(&st.clock(minutes(st.clock_panel.cfg.ringing.unwrap_or(st.now))), 15., 600, c.text);
+            f.gap(10.);
+            f.add(106., |ui, r| {
+                ui.button(r.center(106., 32.), None, "Snooze 9m", Kind::Normal, Act::Clock(crate::clock::Action::Dismiss(true)));
+            });
+            f.gap(5.);
+            f.add(74., |ui, r| {
+                ui.button(r.center(74., 32.), None, "Dismiss", Kind::Primary, Act::Clock(crate::clock::Action::Dismiss(false)));
+            });
+            f.gap(8.);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
