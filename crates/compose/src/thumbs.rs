@@ -202,16 +202,14 @@ impl DockPath {
 
     fn progress(self, t: f32) -> (f32, f32) {
         let (u, speed) = self.phase(t);
-        let ease = smooth_motion::Spring::new(6., 1.);
-        let (x, v) = ease.sample(0., 0., 1., u);
-        let (y, w) = ease.sample(0., 0., 1., 1. - u);
-        (x / (x + y), speed * (v * y + w * x) / (x + y).powi(2))
+        let remaining = 1. - u;
+        let value = if u < 0.5 { u.powi(3) * (10. + u * (6. * u - 15.)) } else { 1. - remaining.powi(3) * (10. + remaining * (6. * remaining - 15.)) };
+        (value, speed * 30. * u.powi(2) * remaining.powi(2))
     }
 
     fn bend(self, t: f32) -> (f32, f32) {
-        let (u, speed) = self.phase(t);
-        let (q, v) = pinch(u, 1., 0.32);
-        (q, v * speed)
+        let (p, speed) = self.progress(t);
+        pinch(p, speed)
     }
 }
 
@@ -225,31 +223,28 @@ fn dock_point(window: Rect, scale: f32, icon: Rect) -> (f32, f32, f32) {
 type Movement<'a> = (&'a [(isize, Rect)], smooth_motion::Spring, Travel);
 
 type Band = (IDCompositionVisual2, IDCompositionVisual2);
-const BANDS: usize = 12;
+const BANDS: usize = 24;
+const TENSION: f32 = 5.4;
 
 fn bend(band: usize, height: f32, anchor: f32, target: f32) -> [(i32, i32, f32); 6] {
     let start = band as f32 / BANDS as f32;
     let stop = (band + 1) as f32 / BANDS as f32;
     let weight = |p: f32| {
         let t = if target >= height / 2. { p } else { 1. - p };
-        t * t * (3. - 2. * t)
+        (t * t * (3. - 2. * t)).powi(2)
     };
     let slope = (weight(stop) - weight(start)) / (stop - start);
     let offset = weight(start) - slope * start;
     let destination = if target >= height / 2. { target.max(height) } else { target.min(0.) };
-    let pull = |p: f32| {
-        let t = if target >= height / 2. { p } else { 1. - p };
-        weight(p) * (p * height + (destination - p * height) * t)
-    };
+    let pull = |p: f32| weight(p) * destination;
     let y = (pull(stop) - pull(start)) / (stop - start);
     [(1, 0, anchor * slope / height), (3, 0, anchor * offset), (1, 3, slope / height), (3, 3, offset), (1, 1, y / height), (3, 1, pull(start) - start * y)]
 }
 
-fn pinch(time: f32, duration: f32, peak: f32) -> (f32, f32) {
-    let (p, speed) = if time < peak { (time / peak, 1. / peak) } else { ((duration - time) / (duration - peak), -1. / (duration - peak)) };
-    let x = p.clamp(0., 1.);
-    let q = x * x * (3. - 2. * x);
-    (q * q, 12. * q * x * (1. - x) * speed)
+fn pinch(progress: f32, speed: f32) -> (f32, f32) {
+    let left = 1. - progress;
+    let norm = 256. / 27.;
+    ((norm * progress * left.powi(3)).min(1.), norm * speed * left.powi(2) * (1. - 4. * progress))
 }
 
 fn genie(t: &Tree, pic: &Pic, icon: Rect, path: DockPath) -> Result<()> {
@@ -262,7 +257,7 @@ fn genie(t: &Tree, pic: &Pic, icon: Rect, path: DockPath) -> Result<()> {
             for (row, col, amplitude) in bend(i, h, anchor, (icon.cy() - pic.fills.y) / pic.k) {
                 let value = if row == col { 1. } else { 0. };
                 let curve = t.dev.CreateAnimation()?;
-                let amp = amplitude * 7.5;
+                let amp = amplitude * TENSION;
                 let step = duration / 32.;
                 for i in 0..32 {
                     let time = i as f32 * step;
@@ -1011,11 +1006,20 @@ mod tests {
 
     #[test]
     fn genie_releases_the_frame_before_the_native_handoff() {
-        for peak in [0.32, 0.68] {
-            assert_eq!(pinch(0., 1., peak), (0., 0.));
-            assert_eq!(pinch(peak, 1., peak), (1., 0.));
-            assert_eq!(pinch(1., 1., peak), (0., 0.));
-            assert!(pinch(0.99, 1., peak).0 * 7.5 * 7680. < 0.5);
+        assert_eq!(pinch(0., 0.), (0., 0.));
+        assert_eq!(pinch(0.25, 1.), (1., 0.));
+        assert_eq!(pinch(1., 0.), (0., 0.));
+        assert!(pinch(0.999, 1.).0 * TENSION * 7680. < 0.5);
+        for restore in [true, false] {
+            let path = DockPath::new(smooth_motion::Motion::default().dock_restore().unwrap(), restore);
+            let mut prev = if restore { 0. } else { 1. };
+            for step in 0..=1000 {
+                let time = path.duration * step as f32 / 1000.;
+                let dist = path.progress(time).0 / (1. + TENSION * path.bend(time).0);
+                assert!(if restore { dist >= prev } else { dist <= prev }, "{prev} -> {dist}");
+                prev = dist;
+            }
+            assert!(path.bend(path.duration * if restore { 0.99 } else { 0.01 }).0 * TENSION * 7680. < 0.5);
         }
     }
 
@@ -1032,14 +1036,15 @@ mod tests {
                         assert!(d > 0.);
                         ((640. + term(0)) / d, (y + term(4)) / d)
                     };
-                    let top = project(band as f32 * 60.);
-                    let bottom = project((band + 1) as f32 * 60.);
+                    let step = 720. / BANDS as f32;
+                    let top = project(band as f32 * step);
+                    let bottom = project((band + 1) as f32 * step);
                     assert!(top.1 < bottom.1);
                     if let Some((x, y)) = last {
                         assert!((x - top.0).abs() < 0.01 && (y - top.1).abs() < 0.01);
                     }
                     if strength == 0. {
-                        assert_eq!(top, (640., band as f32 * 60.));
+                        assert_eq!(top, (640., band as f32 * step));
                     }
                     if strength == 7.5 && (target < 0. && band == 0 || target > 0. && band == BANDS - 1) {
                         let tip = if target < 0. { top } else { bottom };
