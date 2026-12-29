@@ -745,6 +745,25 @@ impl DockWindow {
         }
     }
 
+    pub fn same_window(&self) -> bool {
+        identity(hwnd(self.h)) == Some(self.owner)
+    }
+
+    pub fn interrupted(&self) -> bool {
+        let w = hwnd(self.h);
+        unsafe {
+            let popup = GetLastActivePopup(w);
+            !self.same_window() || !on_taskbar(w, false) || GetWindowLongW(w, GWL_STYLE) as u32 & WS_DISABLED.0 != 0 || (popup != w && IsWindowVisible(popup).as_bool())
+        }
+    }
+
+    pub fn rearm(&mut self) -> bool {
+        let Some(next) = Self::capture(self.h, true).filter(|next| next.owner == self.owner) else { return false };
+        self.front = next.front;
+        self.maximized = next.maximized;
+        true
+    }
+
     fn transitions(&self, disabled: bool) -> bool {
         let w = hwnd(self.h);
         let value = BOOL::from(disabled);

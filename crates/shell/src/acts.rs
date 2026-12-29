@@ -70,7 +70,10 @@ impl App {
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
-            Act::NewWindow(id) => self.launch(id, false),
+            Act::NewWindow(id) => {
+                self.launching(&id, at.monitor);
+                self.launch(id, false);
+            }
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -111,7 +114,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
-                    wins::close(h);
+                    self.request_close(h);
                 }
             }
             Act::EndTask(id) => {
@@ -168,15 +171,7 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
-            Act::CloseWindow(h) => {
-                wins::close(h);
-                self.st.wins.retain(|x| x.hwnd != h);
-                self.st.switch.retain(|x| *x != h);
-                self.switch_all.retain(|x| *x != h);
-                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                self.dirty |= topic::ALL;
-                self.after(Tick::Windows, 200);
-            }
+            Act::CloseWindow(h) => self.request_close(h),
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
@@ -485,8 +480,18 @@ impl App {
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
+            if at.slot == Slot::Bar(Island::Apps) {
+                self.launching(id, at.monitor);
+            }
             return self.launch(id.to_string(), false);
         };
+        if w.len() == 1 && at.slot == Slot::Bar(Island::Apps) {
+            if let Some(restore) = self.screens.iter_mut().find(|s| s.m.id == at.monitor).and_then(|s| s.reverse_dock(first, self.motion)) {
+                self.close(false);
+                self.poke(id, if restore { Poke::Hop(STEP) } else { Poke::Dip });
+                return;
+            }
+        }
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
                 self.close(false);

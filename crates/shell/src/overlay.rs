@@ -160,8 +160,28 @@ pub enum Slot {
     Bar(Island),
 }
 
+pub(crate) fn feedback_path(screen: Rect, icon: Rect, window: Rect, opening: bool) -> Option<(Rect, Rect)> {
+    if !screen.contains(window.cx(), window.cy()) || !screen.contains(icon.cx(), icon.cy()) || icon.w <= 0. {
+        return None;
+    }
+    let size = (icon.w * 2.1).min(window.w * 0.5).min(window.h * 0.5);
+    if size < icon.w {
+        return None;
+    }
+    let x = icon.cx().clamp(window.x + size * 0.6, window.right() - size * 0.6);
+    let y = if icon.cy() > window.cy() { window.bottom() - size * 0.85 } else { window.y + size * 0.85 };
+    let target = rect(x - size * 0.5, y - size * 0.5, size, size);
+    if !screen.contains(target.cx(), target.cy()) {
+        return None;
+    }
+    Some(if opening { (icon, target) } else { (target, icon) })
+}
+
 struct DockFlight {
     window: DockWindow,
+    icon: Rect,
+    path: smooth_compose::thumbs::DockPath,
+    started: Instant,
     restoring: bool,
     sent: bool,
     ready: Option<(Rect, Instant)>,
@@ -200,6 +220,7 @@ pub struct Overlay {
     transit: Option<crate::desktops::Transfer>,
     returning: Option<Instant>,
     dock: Option<DockFlight>,
+    feedback: Option<(Layer, Instant)>,
     thumbs: Thumbs,
     lift: Option<(Cargo, Option<Instant>)>,
     thumbs_at: Option<Instant>,
@@ -292,6 +313,7 @@ impl Overlay {
             transit: None,
             returning: None,
             dock: None,
+            feedback: None,
             thumbs: Thumbs::new(show),
             lift: None,
             thumbs_at: None,
@@ -449,8 +471,16 @@ impl Overlay {
         }
         let start = overview && !was_overview;
         let end = !overview && was_overview;
-        if (overview || panel.is_some() || shown.cargo.is_some()) && self.dock.take().is_some() {
-            self.thumbs.clear();
+        if motion.reduced || overview || shown.cargo.is_some() || self.side != Side::Here {
+            self.end_feedback();
+        }
+        if motion.reduced || overview || panel.is_some() || shown.cargo.is_some() || self.dock.as_ref().is_some_and(|f| !smooth_platform::wins::exists(f.window.h)) {
+            if let Some(mut f) = self.dock.take() {
+                if f.restoring && !f.sent && !overview && shown.cargo.is_none() && f.window.same_window() {
+                    f.window.restore();
+                }
+                self.thumbs.clear();
+            }
         }
         if (overview || panel.is_some()) && self.returning.take().is_some() {
             self.thumbs.clear();
@@ -670,6 +700,66 @@ impl Overlay {
         Ok(())
     }
 
+    pub fn app_icon(&self, id: &str) -> Option<crate::ui::Sprite> {
+        let bar = self.surface(Slot::Bar(Island::Apps))?;
+        if self.overview_only || self.side != Side::Here || bar.what != What::Island(Island::Apps) {
+            return None;
+        }
+        let mut sprite = bar.page.out.sprites.iter().find(|s| s.key == id)?.clone();
+        sprite.r = px(sprite.r.offset(bar.rect.x, bar.rect.y), self.scale);
+        Some(sprite)
+    }
+
+    fn end_feedback(&mut self) {
+        if let Some((layer, _)) = self.feedback.take() {
+            let _ = self.panels.Children().and_then(|v| v.Remove(&layer.visual));
+        }
+    }
+
+    pub fn app_feedback(&mut self, st: &State, motion: Motion, icon: &crate::ui::Sprite, frame: Rect, opening: bool) -> Result<()> {
+        let Some(spring) = (if opening { motion.follow() } else { motion.retreat() }) else { return Ok(()) };
+        if self.overview_only || self.side != Side::Here || self.cargo.is_some() || self.dock.is_some() || self.returning.is_some() || self.transit.is_some() || self.sheet.is_some() {
+            return Ok(());
+        }
+        let window = frame.offset(-self.m.x as f32, -self.m.y as f32);
+        let bounds = rect(0., 0., self.m.w as f32, self.m.h as f32);
+        let Some((from, to)) = feedback_path(bounds, icon.r, window, opening) else { return Ok(()) };
+        let layer = self.gfx.layer()?;
+        let size = from.w.max(to.w);
+        layer.paint(size / self.scale, size / self.scale, self.scale, |p| crate::ui::draw_sprite(p, &st.pal, &icon.draw, p.area()))?;
+        let v = &layer.visual;
+        let start = Duration::ZERO;
+        go(v, h!("Offset.X"), Some(from.x), to.x, Some(spring), start)?;
+        go(v, h!("Offset.Y"), Some(from.y), to.y, Some(spring), start)?;
+        smooth_compose::glass::scale(v, Some(from.w / size), to.w / size, Some(spring), start)?;
+        let duration = Duration::from_secs_f32(spring.settle(0.002));
+        let hold = duration.mul_f32(if opening { 0.34 } else { 0.54 });
+        fade(v, Some(1.), 0., duration - hold, hold)?;
+        self.end_feedback();
+        self.panels.Children()?.InsertAtBottom(v)?;
+        self.feedback = Some((layer, Instant::now() + duration));
+        Ok(())
+    }
+
+    pub fn reverse_dock(&mut self, h: isize, motion: Motion) -> Option<bool> {
+        let flight = self.dock.as_mut().filter(|f| f.window.h == h && f.window.same_window())?;
+        let restore = !flight.restoring;
+        let spring = if restore { motion.dock_restore() } else { motion.sink() }?;
+        let now = Instant::now();
+        if (flight.restoring && flight.sent) || flight.fading || (restore && !flight.window.rearm()) {
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(flight.started).as_secs_f32();
+        let path = self.thumbs.reverse_dock(h, flight.icon, flight.path, elapsed, spring)?;
+        flight.started = Instant::now();
+        flight.handoff = flight.started + Duration::from_secs_f32(path.duration);
+        flight.end = flight.handoff + Duration::from_millis(if restore { 380 } else { 90 });
+        flight.path = path;
+        flight.restoring = restore;
+        flight.sent = !restore;
+        Some(restore)
+    }
+
     pub fn dock_window(&mut self, h: isize, icon: Rect, motion: Motion, restore: bool) -> bool {
         let Some(spring) = (if restore { motion.dock_restore() } else { motion.sink() }) else { return false };
         if self.overview_only || self.side != Side::Here || self.returning.is_some() || self.cargo.is_some() || self.transit.is_some() {
@@ -683,14 +773,17 @@ impl Overlay {
         self.dock = None;
         self.thumbs_at = None;
         self.thumbs_for.clear();
-        let Some(seconds) = self.thumbs.dock(h, frame, px(icon, self.scale), spring, restore) else { return false };
-        let handoff = Instant::now() + Duration::from_secs_f32(seconds);
+        self.end_feedback();
+        let icon = px(icon, self.scale);
+        let Some(path) = self.thumbs.dock(h, frame, icon, spring, restore) else { return false };
+        let started = Instant::now();
+        let handoff = started + Duration::from_secs_f32(path.duration);
         let end = handoff + Duration::from_millis(if restore { 380 } else { 90 });
         if !restore && !window.suppress() {
             self.thumbs.clear();
             return false;
         }
-        self.dock = Some(DockFlight { window, restoring: restore, sent: !restore, ready: None, fading: false, handoff, end });
+        self.dock = Some(DockFlight { window, started, path, icon, restoring: restore, sent: !restore, ready: None, fading: false, handoff, end });
         true
     }
 
@@ -1509,6 +1602,13 @@ impl Overlay {
                 soon(o.tick(f, now));
             }
         }
+        if let Some((_, end)) = &self.feedback {
+            if now >= *end {
+                self.end_feedback()
+            } else {
+                soon(Some(*end))
+            }
+        }
         if let Some(flight) = &mut self.dock {
             if now < flight.handoff {
                 soon(Some(flight.handoff));
@@ -1531,7 +1631,7 @@ impl Overlay {
                 if !flight.restoring || flight.ready.is_some_and(|(_, at)| now.duration_since(at) >= Duration::from_millis(108)) {
                     let fade = Duration::from_millis(if flight.restoring { 94 } else { 68 });
                     flight.fading = true;
-                    if self.thumbs.fade_dock(fade.as_secs_f32()).is_ok() {
+                    if !flight.restoring || self.thumbs.fade_dock(fade.as_secs_f32()).is_ok() {
                         flight.end = Instant::now() + fade;
                     } else {
                         flight.end = now;
@@ -1717,6 +1817,22 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launch_and_confirmed_close_share_one_display_local_path() {
+        for (w, h) in [(1080., 1920.), (3440., 1440.)] {
+            let screen = rect(0., 0., w, h);
+            for y in [16., h - 64.] {
+                let icon = rect(w * 0.7, y, 36., 36.);
+                let window = rect(26., 120., 760., 820.);
+                let (_, target) = feedback_path(screen, icon, window, true).unwrap();
+                assert!(window.contains(target.cx(), target.cy()));
+                assert_eq!(feedback_path(screen, icon, window, false), Some((target, icon)));
+                assert!(feedback_path(screen, icon, window.offset(-w, 0.), true).is_none());
+                assert!(feedback_path(screen, icon, window.offset(w, 0.), true).is_none());
+            }
+        }
+    }
+
     #[test]
     fn drag_scales_from_the_grip_to_the_desktop_center_and_back() {
         let desk = rect(-830., 20., 200., 100.);
@@ -1985,6 +2101,85 @@ mod tests {
         assert!(overlay.returning.is_none());
         win::destroy(h);
     }
+    #[test]
+    #[ignore = "requires a signed-in Windows compositor"]
+    fn native_dock_reversal() {
+        use smooth_platform::util;
+        use windows::core::w;
+        use windows::Win32::System::WinRT::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+        };
+        win::register().unwrap();
+        let mut m = util::monitors().into_iter().find(|m| m.primary).unwrap();
+        m.x = -12500;
+        m.y = -12500;
+        let gfx = Gfx::new().unwrap();
+        let motion = Motion::default();
+        let st = crate::render::demo(true, None, None);
+        let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
+        overlay.restyle(&st, motion, false, None).unwrap();
+        overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+        let icon = overlay.app_icon(&st.tasks[0].id).unwrap();
+        let sample = unsafe {
+            CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!("Motion sample"), WS_OVERLAPPEDWINDOW, m.x + 140, m.y + 120, 420, 280, None, None, None, None)
+                .unwrap()
+        };
+        let h = util::id(sample);
+        unsafe {
+            let _ = ShowWindow(sample, SW_SHOWNOACTIVATE);
+        }
+        let window = DockWindow::capture(h, false).unwrap();
+        assert!(!window.interrupted());
+        crate::app_motion::verify_prompt(&window);
+        let reduced = Motion { reduced: true, ..motion };
+        overlay.app_feedback(&st, reduced, &icon, window.frame, true).unwrap();
+        assert!(overlay.feedback.is_none());
+        for opening in [true, false] {
+            overlay.app_feedback(&st, motion, &icon, window.frame, opening).unwrap();
+            let end = overlay.feedback.as_ref().unwrap().1;
+            overlay.tick(end);
+            assert!(overlay.feedback.is_none());
+        }
+        let anchor = rect(overlay.ctx.w * 0.6, overlay.ctx.h - 55., 38., 34.);
+        assert!(overlay.dock_window(h, anchor, motion, false));
+        unsafe {
+            let _ = ShowWindow(sample, SW_SHOWMINNOACTIVE);
+        }
+        assert!(unsafe { IsIconic(sample) }.as_bool());
+        assert_eq!(overlay.reverse_dock(h + 1, motion), None);
+        assert_eq!(overlay.reverse_dock(h, reduced), None);
+        for restore in [true, false, true, false] {
+            let f = overlay.dock.as_mut().unwrap();
+            f.started = Instant::now() - Duration::from_secs_f32(f.path.duration * 0.44);
+            assert_eq!(overlay.reverse_dock(h, motion), Some(restore));
+            assert!(unsafe { IsIconic(sample) }.as_bool());
+        }
+        assert_eq!(overlay.reverse_dock(h, motion), Some(true));
+        let flight = overlay.dock.as_mut().unwrap();
+        flight.handoff = Instant::now();
+        flight.started = flight.handoff - Duration::from_secs_f32(flight.path.duration);
+        assert_eq!(overlay.reverse_dock(h, motion), Some(false));
+        overlay.tick(Instant::now() + Duration::from_secs(2));
+        assert!(overlay.dock.is_none());
+        assert!(unsafe { IsIconic(sample) }.as_bool());
+        wins_for_test_close(h);
+        crate::app_motion::verify_destroyed(&window);
+    }
+
+    fn wins_for_test_close(h: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        smooth_platform::wins::close(h);
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
     #[test]
     #[ignore = "shows a temporary window and changes focus"]
     fn native_dock_round_trip() {

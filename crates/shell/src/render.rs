@@ -112,7 +112,12 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = if matches!(name, "dock-launch" | "dock-close") {
+                let elapsed = val("elapsed").and_then(|v| v.parse::<u32>().ok()).unwrap_or(80);
+                dock_frame(&gfx, &st, scale, name == "dock-launch", elapsed as f32 / 1000.)?
+            } else {
+                paint(&gfx, &st, &list, scale)?
+            };
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -131,7 +136,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" => return Some(vec![]),
+        "bar" | "dock-launch" | "dock-close" => return Some(vec![]),
         "layout-shelf" => What::LayoutShelf(crate::arrange::LayoutShelf { monitor: 0, count: 5, portrait: false, expanded: true, choice: Some(smooth_core::config::Tiling::Desk) }),
         "snap-left" => What::Snap(smooth_core::layout::Zone::Left),
         "snap-corner" => What::Snap(smooth_core::layout::Zone::TopRight),
@@ -557,6 +562,42 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
+fn dock_frame(gfx: &Rc<Gfx>, st: &State, scale: f32, opening: bool, time: f32) -> Result<(u32, u32, Vec<u8>)> {
+    let (w, h) = ((540. * scale) as u32, (276. * scale) as u32);
+    let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080. };
+    let what = What::Island(Island::Apps);
+    let (bw, bh) = views::size(st, &gfx.shared, ctx, &what);
+    let pixels = gfx.offscreen(w, h, scale, |p| {
+        let area = p.area();
+        p.fill_gradient(area, 0., &[(0., rgb(0x253863)), (1., rgb(0x955172))], true);
+        let window = rect(152., -12., 356., 144.);
+        if opening {
+            p.fill(window, 12., rgb(0x21232b));
+            p.stroke(window, 12., 1., st.pal.rim);
+            Ui::new(p, st, ctx).text("Notepad", rect(window.x + 18., window.y + 22., window.w - 36., 24.), 14., 600, st.pal.text);
+        }
+        let bar = rect((area.w - bw) * 0.5, area.h - bh - 20., bw, bh);
+        glass(p, st, bar, &what);
+        let out = view(p, st, ctx, &what, bar);
+        let Some(icon) = out.sprites.iter().find(|s| st.app_name(&s.key) == "Notepad") else { return };
+        let Some((a, b)) = crate::overlay::feedback_path(area, icon.r.offset(bar.x, bar.y), window, opening) else { return };
+        let motion = smooth_motion::Motion::default();
+        let Some(spring) = (if opening { motion.follow() } else { motion.retreat() }) else { return };
+        let t = spring.sample(0., 0., 1., time).0;
+        let duration = spring.settle(0.002);
+        let hold = duration * if opening { 0.34 } else { 0.54 };
+        let opacity = ((duration - time) / (duration - hold)).clamp(0., 1.);
+        let size = a.w + (b.w - a.w) * t;
+        let r = rect(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, size, size);
+        if let Drawn::Icon(bitmap, alpha) = &icon.draw {
+            p.image_fit(bitmap, r, alpha * opacity)
+        } else if opacity > 0. {
+            draw_sprite(p, &st.pal, &icon.draw, r)
+        }
+    })?;
+    Ok((w, h, pixels))
+}
+
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };

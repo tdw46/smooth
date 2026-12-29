@@ -155,15 +155,62 @@ pub enum Travel {
     Return(f32),
     Depart(f32, f32),
     Arrive(f32),
-    Dock { icon: Rect, restore: bool },
+    Dock { icon: Rect, path: DockPath },
 }
 
 impl Travel {
     fn duration(self, spring: smooth_motion::Spring) -> f32 {
         match self {
-            Self::Dock { restore: true, .. } => 12.5 / spring.omega,
+            Self::Dock { path, .. } => path.duration,
             _ => spring.settle(0.0005),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct DockPath {
+    from: f32,
+    to: f32,
+    tangent: f32,
+    pub duration: f32,
+}
+
+impl DockPath {
+    fn new(spring: smooth_motion::Spring, restore: bool) -> Self {
+        let to = if restore { 1. } else { 0. };
+        let duration = if restore { 12.5 / spring.omega } else { spring.settle(0.0005) };
+        Self { from: 1. - to, to, tangent: 2. * to - 1., duration }
+    }
+
+    fn phase(self, t: f32) -> (f32, f32) {
+        let u = (t / self.duration).clamp(0., 1.);
+        let d = self.to - self.from;
+        let correction = self.tangent - d;
+        let x = self.from + u * (d + correction * (1. - u).powi(2));
+        (x.clamp(0., 1.), (d + correction * (1. - u) * (1. - 3. * u)) / self.duration)
+    }
+
+    fn reversed(self, elapsed: f32, spring: smooth_motion::Spring) -> Self {
+        let (from, velocity) = self.phase(elapsed);
+        let mut next = Self::new(spring, self.to == 0.);
+        next.from = from;
+        next.duration *= (next.to - from).abs().sqrt().max(0.16);
+        next.tangent = (velocity * next.duration).clamp(-2. * from, 2. * (1. - from));
+        next
+    }
+
+    fn progress(self, t: f32) -> (f32, f32) {
+        let (u, speed) = self.phase(t);
+        let ease = smooth_motion::Spring::new(6., 1.);
+        let (x, v) = ease.sample(0., 0., 1., u);
+        let (y, w) = ease.sample(0., 0., 1., 1. - u);
+        (x / (x + y), speed * (v * y + w * x) / (x + y).powi(2))
+    }
+
+    fn bend(self, t: f32) -> (f32, f32) {
+        let (u, speed) = self.phase(t);
+        let (q, v) = pinch(u, 1., 0.32);
+        (q, v * speed)
     }
 }
 
@@ -204,7 +251,8 @@ fn pinch(time: f32, duration: f32, peak: f32) -> (f32, f32) {
     (q * q, 12. * q * x * (1. - x) * speed)
 }
 
-fn genie(t: &Tree, pic: &Pic, icon: Rect, duration: f32, restore: bool) -> Result<()> {
+fn genie(t: &Tree, pic: &Pic, icon: Rect, path: DockPath) -> Result<()> {
+    let duration = path.duration;
     let h = pic.fills.h / pic.k;
     let anchor = (icon.cx() - pic.fills.x) / pic.k;
     unsafe {
@@ -213,13 +261,12 @@ fn genie(t: &Tree, pic: &Pic, icon: Rect, duration: f32, restore: bool) -> Resul
             for (row, col, amplitude) in bend(i, h, anchor, (icon.cy() - pic.fills.y) / pic.k) {
                 let value = if row == col { 1. } else { 0. };
                 let curve = t.dev.CreateAnimation()?;
-                let peak = duration * if restore { 0.32 } else { 0.68 };
                 let amp = amplitude * 7.5;
                 let step = duration / 32.;
                 for i in 0..32 {
                     let time = i as f32 * step;
-                    let (a, v) = pinch(time, duration, peak);
-                    let (b, w) = pinch(time + step, duration, peak);
+                    let (a, v) = path.bend(time);
+                    let (b, w) = path.bend(time + step);
                     let slope = (b - a) / step;
                     curve.AddCubic(time as f64, value + amp * a, amp * v, amp * (3. * slope - 2. * v - w) / step, amp * (v + w - 2. * slope) / (step * step))?;
                 }
@@ -291,32 +338,22 @@ impl Thumbs {
                         let at = if original.is_some() { interpolate(t) } else { interpolate(1.) };
                         (at, shifted(at, -x), Some((1., 0.)))
                     }
-                    Travel::Dock { icon, restore } => {
-                        let full = (pic.k, current.x, current.y);
-                        let small = dock_point(current, pic.k, icon);
-                        if restore {
-                            (small, full, Some((0., 1.)))
-                        } else {
-                            (full, small, None)
-                        }
-                    }
+                    Travel::Dock { icon, .. } => (dock_point(current, pic.k, icon), (pic.k, current.x, current.y), None),
                     Travel::Arrive(x) => (shifted(interpolate(1.), x), interpolate(1.), Some((0., 1.))),
                 };
-                if let Travel::Dock { icon, restore } = way {
+                if let Travel::Dock { icon, path } = way {
                     if !pic.bands.is_empty() {
-                        genie(tree, pic, icon, way.duration(spring), restore)?;
+                        genie(tree, pic, icon, path)?;
                     }
                 }
                 let matrix = tree.dev.CreateMatrixTransform()?;
-                let curve = |a, b| {
-                    if matches!(way, Travel::Dock { .. }) && !pic.bands.is_empty() {
-                        let d = way.duration(spring);
+                let curve = |a: f32, b: f32| {
+                    if let Travel::Dock { path, .. } = way {
+                        let d = path.duration;
                         let anim = tree.dev.CreateAnimation()?;
-                        let ease = smooth_motion::Spring::new(6. / d, 1.);
-                        let sample = |t: f32| {
-                            let (x, v) = ease.sample(0., 0., 1., t);
-                            let (y, w) = ease.sample(0., 0., 1., d - t);
-                            (a + (b - a) * x / (x + y), (b - a) * (v * y + w * x) / (x + y).powi(2))
+                        let sample = |t| {
+                            let (x, v) = path.progress(t);
+                            (a + (b - a) * x, (b - a) * v)
                         };
                         let step = d / 24.;
                         for i in 0..24 {
@@ -326,7 +363,7 @@ impl Thumbs {
                             let slope = (y - x) / step;
                             anim.AddCubic(t as f64, x, v, (3. * slope - 2. * v - w) / step, (v + w - 2. * slope) / (step * step))?;
                         }
-                        anim.End(d as f64, b)?;
+                        anim.End(d as f64, if path.to == 1. { b } else { a })?;
                         Ok::<_, Error>(anim)
                     } else {
                         curve_until(tree, a, b, spring, way.duration(spring))
@@ -338,7 +375,19 @@ impl Thumbs {
                 matrix.SetMatrixElement(2, 0, &curve(start.1, end.1)?)?;
                 matrix.SetMatrixElement(2, 1, &curve(start.2, end.2)?)?;
                 page.SetTransform(&matrix)?;
-                if let Some((a, b)) = fade {
+                if let Travel::Dock { path, .. } = way {
+                    let effect = tree.dev.CreateEffectGroup()?;
+                    let opacity = tree.dev.CreateAnimation()?;
+                    let step = path.duration / 32.;
+                    let alpha = |t| (path.progress(t).0 * 6.).clamp(0., 1.);
+                    for i in 0..32 {
+                        let t = i as f32 * step;
+                        opacity.AddCubic(t as f64, alpha(t), (alpha(t + step) - alpha(t)) / step, 0., 0.)?;
+                    }
+                    opacity.End(path.duration as f64, path.to)?;
+                    effect.SetOpacity(&opacity)?;
+                    page.SetEffect(&effect)?;
+                } else if let Some((a, b)) = fade {
                     let effect = tree.dev.CreateEffectGroup()?;
                     let opacity = spring_curve(tree, a, b, smooth_motion::Spring::new(spring.omega * 1.65, 1.))?;
                     effect.SetOpacity(&opacity)?;
@@ -609,19 +658,29 @@ impl Thumbs {
         }
     }
 
-    pub fn dock(&mut self, source: isize, window: Rect, icon: Rect, spring: smooth_motion::Spring, restore: bool) -> Option<f32> {
+    pub fn dock(&mut self, source: isize, window: Rect, icon: Rect, spring: smooth_motion::Spring, restore: bool) -> Option<DockPath> {
         self.clear();
         let list = [(source, window)];
-        let way = Travel::Dock { icon, restore };
+        let path = DockPath::new(spring, restore);
+        let way = Travel::Dock { icon, path };
         self.apply(&list, 8., Frame::Dock);
 
         if self.travel(&list, spring, way) == Ok(1) {
             self.wanted.extend_from_slice(&list);
-            Some(way.duration(spring))
+            Some(path)
         } else {
             self.clear();
             None
         }
+    }
+
+    pub fn reverse_dock(&self, source: isize, icon: Rect, path: DockPath, elapsed: f32, spring: smooth_motion::Spring) -> Option<DockPath> {
+        let [pic] = self.shown.as_slice() else { return None };
+        if pic.source != source || !self.healthy() {
+            return None;
+        }
+        let path = path.reversed(elapsed, spring);
+        (self.travel(&[(source, pic.fills)], spring, Travel::Dock { icon, path }) == Ok(1)).then_some(path)
     }
 
     pub fn show_moving(&mut self, list: &[(isize, Rect)], radius: f32, origins: &[(isize, Rect)], spring: smooth_motion::Spring, way: Travel) {
@@ -883,11 +942,12 @@ mod tests {
         use smooth_motion::{Motion, Speed, Style};
         assert_eq!(Frame::Dock.source_flags() & DWM_TNP_RECTSOURCE, 0);
         assert_ne!(Frame::Rounded.source_flags() & DWM_TNP_RECTSOURCE, 0);
-        let way = Travel::Dock { icon: rect(1680., 1370., 38., 34.), restore: true };
+
         for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
             for style in [Style::Springy, Style::Calm] {
                 let motion = Motion { style, speed, reduced: false };
                 let spring = motion.dock_restore().unwrap();
+                let way = Travel::Dock { icon: rect(1680., 1370., 38., 34.), path: DockPath::new(spring, true) };
                 let mut previous = 0.;
                 for i in 1..=100 {
                     let (at, _) = spring.sample(0., 0., 7680., way.duration(spring) * i as f32 / 100.);
@@ -896,6 +956,33 @@ mod tests {
                 }
                 assert!(7680. - previous < 0.5);
                 assert!(Motion { reduced: true, ..motion }.dock_restore().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn reversing_preserves_position_and_bend_at_every_stage() {
+        let motion = smooth_motion::Motion::default();
+        for restore in [false, true] {
+            let spring = if restore { motion.dock_restore() } else { motion.sink() }.unwrap();
+            let first = DockPath::new(spring, restore);
+            for i in 0..=100 {
+                let mut path = first;
+                for _ in 0..4 {
+                    let elapsed = path.duration * i as f32 / 100.;
+                    let spring = if path.to == 0. { motion.dock_restore() } else { motion.sink() }.unwrap();
+                    let next = path.reversed(elapsed, spring);
+                    assert_eq!(path.progress(elapsed).0, next.progress(0.).0);
+                    assert_eq!(path.bend(elapsed).0, next.bend(0.).0);
+                    assert_eq!(next.progress(next.duration).0, 1. - path.to);
+                    assert_eq!(next.bend(next.duration).0, 0.);
+                    for j in 0..=50 {
+                        let t = next.duration * j as f32 / 50.;
+                        assert!((0. ..=1.).contains(&next.progress(t).0));
+                        assert!((0. ..=1.).contains(&next.bend(t).0));
+                    }
+                    path = next;
+                }
             }
         }
     }
