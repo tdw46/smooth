@@ -113,7 +113,7 @@ pub fn parse(src: &str) -> Vec<Line> {
 }
 
 pub fn index(lines: &[Line], now: f64) -> Option<usize> {
-    lines.partition_point(|l| l.ms <= (now * 1000.) as u64).checked_sub(1)
+    lines.partition_point(|l| l.ms as f64 / 1000. <= now).checked_sub(1)
 }
 
 #[cfg(test)]

@@ -272,7 +272,7 @@ fn lyrics(ui: &mut Ui, a: Rect) {
             ui.button(b.center(100., 32.), None, "Retry", Kind::Normal, Act::Music(Action::Retry));
         }
         Some(Ok(rows)) => {
-            let idx = crate::lyrics::index(rows, st.music.position(t));
+            let idx = crate::lyrics::index(rows, st.music.lyric_position(t, std::time::Instant::now()));
             let pos = st.music.line.as_ref().map_or(idx.map_or(-1., |i| i as f32), |line| line.value(std::time::Instant::now()));
             ui.p.clip(a);
             let at = (pos.max(0.) as usize).min(rows.len().saturating_sub(1));
