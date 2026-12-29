@@ -171,6 +171,7 @@ pub enum Act {
     Defaults(crate::features::Action),
     Calculate(crate::calculator::Action),
     Music(crate::music::Action),
+    Clock(crate::clock::Action),
     Desktop(u128),
     MissionWindow(isize, u32),
     NameDesktop(u128),
@@ -370,6 +371,7 @@ pub enum Pill {
     Session,
     Shot,
     Code,
+    Alarm,
     Timer,
     Media,
     /// When it starts, and its title.
@@ -406,6 +408,7 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub music: crate::music::Music,
+    pub clock_panel: crate::clock::Clock,
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
@@ -512,6 +515,7 @@ impl State {
             wanted: Default::default(),
             track: None,
             music: Default::default(),
+            clock_panel: Default::default(),
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -656,7 +660,9 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_held || self.volume_until.is_some_and(|t| t > now) {
+        if self.clock_panel.cfg.ringing.is_some() {
+            Pill::Alarm
+        } else if self.volume_held || self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.

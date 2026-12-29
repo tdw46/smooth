@@ -268,6 +268,11 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
     }
+    pub fn line(&self, start: (f32, f32), end: (f32, f32), width: f32, col: Color) {
+        if let Some(b) = self.brush(col) {
+            unsafe { self.dc.DrawLine(v2(start.0, start.1), v2(end.0, end.1), &b, width, None) }
+        }
+    }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {
         unsafe {
             let g = self.gfx.factory.CreatePathGeometry().ok()?;

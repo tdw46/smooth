@@ -86,7 +86,8 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 - [x] [Features](#features) — one page for the bar, Start, notifications and reversible Windows controls.
 - [x] [Search and calculator](#search-and-calculator) — filtered search, keyboard and keypad input, percentages, copy and reusable session history.
 - [x] 3C · Music and volume. See [Music and volume](#music-and-volume).
-- [ ] **Next milestone** — 3D · Clock and activity. Add alarms and progress for supported downloads.
+- [x] 3D · Clock and activity. See [Clock and activity](#clock-and-activity).
+- [ ] **Next milestone** — 3E · Codes and notifications. Keep automatic copying opt-in.
 
 ### Saved Spaces
 
@@ -151,6 +152,18 @@ Choose a history row to reuse its answer, or edit the expression with the pencil
 Open the media card in Home and choose Lyrics or Players. Select a player row to follow it, or use the separate transport controls on each row. Seeking depends on player support. Volume controls the output and individual Windows audio sessions. Scroll over an app in the dock to change its active session. Multiple matches open the mixer for a manual choice.
 
 Lyrics are disabled by default. Enabling lookup sends the artist and title to [LRCLIB](https://lrclib.net/docs) while the Lyrics page is open. Smooth checks duration locally, follows the playback clock and discards stale replies. Turn off clears the result. An unanswered match can be retried manually.
+
+### Clock and activity
+
+Open Home and select the time. The clock follows the local 12- or 24-hour setting. Select Alarms and use + to add one. Click a time to edit or delete it. Click a wheel value, scroll or drag a column to adjust the time. Alarms support one-time, daily, weekday and weekend schedules. The alarm pill offers a nine-minute snooze and dismissal.
+
+Timers shares one countdown with Home, Focus and the middle pill. The orange stopwatch in Home opens the picker. A preset sets the duration. Start runs it until completion, pause or cancellation, even with the panel closed. Timers are in memory. Saved alarms persist across launches. Smooth cannot wake a sleeping or powered-off PC. When it resumes checking local time, alarms up to ten minutes late can still alert. Older occurrences are skipped. The chime uses the Windows system sound and respects system audio settings.
+
+The download arrow opens activity. Choose Sources to opt in per integration. Active records from running Edge, Chrome or Brave profiles come from the local Chromium downloads table. Browser updates depend on writes to that table and may lag. Steam reads local app manifests. qBittorrent requires an existing local Web UI that permits its incomplete-torrents request on 127.0.0.1 port 8080. Smooth sends no credentials. Keep authentication enabled. Other clients are unsupported.
+
+The status ring opens the list. No percentage appears for unknown totals. Byte counters provide sampled speed and estimated time when possible. Pause status needs an explicit client flag. Completed transfers leave the list. Smooth keeps filenames in memory and saves only source preferences and alarm state.
+
+For isolated checks run the clock, alarms, alarm-editor, timers, timer-running, alarm-ringing, downloads, download-sources and activity-bar scenes with the normal --render command. These use sample records. The Windows graphics test native_clock_actions checks controls in both themes. Source tests use fixtures and an in-memory database.
 
 ### Review order
 

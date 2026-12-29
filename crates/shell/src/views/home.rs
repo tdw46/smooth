@@ -39,6 +39,9 @@ fn agenda_height(st: &State) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if let Some(page) = st.clock_panel.page {
+        return super::clock::size(page, ctx);
+    }
     if matches!(st.music.tab, Some(crate::music::Tab::Lyrics | crate::music::Tab::Art)) {
         return (412f32.min(ctx.w - 24.), 680f32.min(ctx.h - 50.));
     }
@@ -63,6 +66,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui) {
+    if let Some(page) = ui.st.clock_panel.page {
+        return super::clock::draw(ui, page);
+    }
     if ui.st.music.tab.is_some() {
         return super::music::draw(ui);
     }
@@ -82,7 +88,11 @@ pub fn draw(ui: &mut Ui) {
     }
     let time = st.clock(minutes(st.now));
     let w = ui.p.measure(&time, 30.0, 600) + 6.0;
-    ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
+    let clock = head.cut_right(w + 28.);
+    let (glyph, ink) = if st.clock_panel.cfg.upcoming().is_some() { (g::BELL, c.accent) } else { (g::CLOCK, c.dim) };
+    ui.p.icon(glyph, rect(clock.x, clock.y, 21., clock.h), 16., ink);
+    ui.right(&time, clock, 30., 600, c.text);
+    ui.spot(clock, "Clock and activity", 14., Act::Clock(crate::clock::Action::Show(crate::clock::Page::Local))).tip = Some("Clock, alarms, timers and downloads".into());
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
@@ -245,6 +255,7 @@ fn timer(ui: &mut Ui, r: Rect) {
     if let Some(t) = &st.timer {
         let left = t.left().as_secs_f32();
         let ring = a.cut_left(34.0);
+        ui.spot(ring, "Timers", 17., Act::Clock(crate::clock::Action::Show(crate::clock::Page::Timers)));
         ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, left / t.total.max(1) as f32, c.accent, c.track);
         a.cut_left(10.0);
         ui.text(&countdown(left.ceil() as i64), a.cut_left(86.0), 20.0, 600, c.text);
@@ -263,8 +274,10 @@ fn timer(ui: &mut Ui, r: Rect) {
         ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
         a.cut_right(6.0);
     }
+    let icon = a.cut_left(20.);
+    ui.p.icon(g::TIMER, icon, 16., smooth_core::color::rgb(0xff9f0a));
+    ui.spot(icon, "Timers", 10., Act::Clock(crate::clock::Action::Show(crate::clock::Page::Timers)));
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
-    ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
     a.cut_left(6.0);
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
 }
@@ -294,6 +307,9 @@ pub fn ago(st: &State, utc: i64) -> String {
 }
 
 pub fn body(ui: &mut Ui) {
+    if let Some(page) = ui.st.clock_panel.page {
+        return super::clock::body(ui, page);
+    }
     if ui.st.music.tab.is_some() {
         return super::music::body(ui);
     }

@@ -36,6 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    ClockFrame,
+    Downloads,
     Minute,
     Lyrics,
     DesktopFlight,
@@ -389,6 +391,7 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        a.clock_start();
         a.arrived();
         if a.st.cfg.general.resume_session {
             a.session_setting();
@@ -579,7 +582,7 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if playing && (home || (self.st.pill() == Pill::Media && self.st.track.as_ref().is_some_and(|t| t.can_seek))) {
+        } else if (home && self.st.clock_panel.page == Some(crate::clock::Page::Local)) || playing && (home || (self.st.pill() == Pill::Media && self.st.track.as_ref().is_some_and(|t| t.can_seek))) {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -608,8 +611,11 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Downloads => self.poll_downloads(),
+            Tick::ClockFrame => self.clock_frame(),
             Tick::Minute => {
                 self.st.now = util::local_now();
+                self.alarms();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
@@ -623,6 +629,10 @@ impl App {
                 self.dirty |= topic::MEDIA;
             }
             Tick::Second => {
+                if self.st.clock_panel.page == Some(crate::clock::Page::Local) {
+                    self.st.now = util::local_now();
+                    self.dirty |= topic::CLOCK;
+                }
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
@@ -1044,6 +1054,7 @@ impl App {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
+            Msg::Downloads(enabled, data) => self.receive_downloads(enabled, data),
             Msg::Lyrics(id, rows) => {
                 if st.music.generation == id && st.cfg.home.lyrics {
                     st.music.lyrics = Some(rows);
@@ -1925,6 +1936,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
+        self.st.clock_panel.page = None;
         self.st.music.tab = None;
         self.cancel(Tick::Lyrics);
         let watch = matches!(w, What::Quick(Quick::Sound));
@@ -2003,6 +2015,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.st.clock_panel.page = None;
         self.st.music.tab = None;
         self.cancel(Tick::Lyrics);
         if p.what == What::Overview {
