@@ -6,6 +6,7 @@ mod arrange;
 mod clips;
 mod desktops;
 mod drop;
+mod features;
 mod glide;
 mod guard;
 mod icons;

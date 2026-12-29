@@ -20,6 +20,7 @@ const ROW_RADIUS: f32 = 14.0;
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
+        Page::Features => (g::FOCUS, "Features"),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Spaces => (g::WINDOW, tr("Saved Spaces")),
         Page::Bar => (g::APPS, tr("Bar")),
@@ -44,8 +45,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let step = (nav.h / Page::ALL.len() as f32).min(40.);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(step).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -218,6 +220,166 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+struct Feature<'a> {
+    name: &'a str,
+    hint: &'a str,
+    icon: char,
+    color: u32,
+    on: Option<bool>,
+    act: Act,
+}
+
+impl List<'_, '_, '_> {
+    fn tiles(&mut self, items: &[Feature], compact: bool) {
+        let cols = if self.a.w >= 540. { 2 } else { 1 };
+        for row in items.chunks(cols) {
+            let mut strip = self.a.cut_top(if compact { 53. } else { 66. });
+            let width = (strip.w + 8.) / cols as f32;
+            if self.dry {
+                continue;
+            }
+            for item in row {
+                let mut r = strip.cut_left(width - 8.).inset(0., 3.);
+                strip.cut_left(8.);
+                let c = self.ui.c;
+                let tint = smooth_core::color::rgb(item.color);
+                let tone = if c.dark { tint } else { tint.mix(c.text, 0.44) };
+                self.ui.p.fill(r, ROW_RADIUS, c.card);
+                if let Some(on) = item.on {
+                    self.ui.toggle(r, 13., ROW_RADIUS, on, item.name, item.act.clone());
+                    r.cut_right(62.);
+                } else {
+                    self.ui.spot(r, item.name, ROW_RADIUS, item.act.clone());
+                    self.ui.p.icon(g::RIGHT, r.cut_right(35.), 12., c.dim);
+                }
+                if let Some(spot) = self.ui.out.spots.last_mut() {
+                    spot.detail = item.hint.into();
+                }
+                let icon = r.cut_left(56.).center(34., 34.);
+                self.ui.p.fill(icon, 11., tone.alpha(0.15));
+                self.ui.p.icon(item.icon, icon, 16., tone);
+                let sub = !item.hint.is_empty();
+                self.ui.text(item.name, if sub { r.offset(0., -10.) } else { r }, 13.5, 600, c.text);
+                if sub {
+                    self.ui.text(item.hint, r.offset(0., 10.), 11.8, 400, c.dim);
+                }
+            }
+        }
+    }
+}
+
+fn island_action(i: Island, on: bool) -> Act {
+    Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) }))
+}
+
+fn features(l: &mut List) {
+    use crate::features::Action;
+    let st = l.ui.st;
+    let c = &st.cfg;
+    let shell = st.defaults.companion;
+    let g = &c.general;
+    let b = &c.bar;
+    let a = &c.alerts;
+    let pill = b.enabled && b.pill;
+    let toggle = |name, hint, icon, color, on, f: fn(&mut Config)| Feature { name, hint, icon, color, on: Some(on), act: Act::Set(Rc::new(f)) };
+    if st.defaults.reviewing {
+        let text = if shell {
+            "Disable the Smooth switcher, Mission Control, snapping, volume and clipboard shortcuts, and alerts? The dock and Start will stay available."
+        } else {
+            "Return the taskbar, shortcuts, snapping and alerts to Windows? Reopen Smooth from Start. Your pins and layouts stay saved."
+        };
+        l.note(text);
+        let mut row = l.a.cut_top(40.);
+        if !l.dry {
+            l.ui.button(row.cut_right(110.).inset(0., 3.), None, "Apply", Kind::Primary, Act::Defaults(Action::Apply));
+            row.cut_right(8.);
+            l.ui.button(row.cut_right(100.).inset(0., 3.), None, "Cancel", Kind::Normal, Act::Defaults(Action::Cancel));
+        }
+    } else if st.defaults.applied() {
+        l.button("Windows defaults applied", "Undo is available until Smooth restarts.", "Undo", Act::Defaults(Action::Undo));
+    } else {
+        l.button(
+            "Windows defaults",
+            if shell { "Return shortcuts and alerts. Keep the dock and Start." } else { "Return the taskbar, shortcuts and alerts to Windows." },
+            "Review",
+            Act::Defaults(Action::Review),
+        );
+    }
+    l.section("Desktop");
+    let bar = if shell {
+        Feature { name: "Desktop shell", hint: "Managed by rustyfiles", icon: g::SCREEN, color: 0x8dc7ff, on: None, act: Act::FileSettings("windows/explorer") }
+    } else {
+        toggle("Smooth bar", "Show desktop islands", g::SCREEN, 0x8dc7ff, b.enabled, |c| c.bar.enabled ^= true)
+    };
+    let start = if shell {
+        toggle("Start shortcuts", "Windows key and search", g::APPS, 0xecadfb, g.win_key, |c| c.general.win_key ^= true)
+    } else {
+        toggle("Start menu", "Button and shortcuts", g::APPS, 0xecadfb, b.start, |c| c.bar.start ^= true)
+    };
+    l.tiles(
+        &[
+            bar,
+            start,
+            toggle("Center pill", "Media and live updates", g::PLAY, 0xffaa85, b.pill, |c| c.bar.pill ^= true),
+            toggle("App switcher", "Alt+Tab", g::WINDOW, 0x86d4ff, g.alt_tab, |c| c.general.alt_tab ^= true),
+            toggle("Mission Control", "Win+Tab", g::CAST, 0xbaafff, g.mission_control, |c| c.general.mission_control ^= true),
+            toggle("Window snapping", "Drag by the title bar", g::PLACE, 0x66dabb, b.title_snap, |c| c.bar.title_snap ^= true),
+        ],
+        false,
+    );
+    if !b.enabled {
+        l.note("The bar is hidden. Run Smooth again to open Settings.");
+    }
+    if !pill {
+        l.note("Pill alerts and volume controls are paused. Your preferences are saved.");
+    }
+    l.section("Notifications");
+    l.tiles(
+        &[
+            toggle("Pill banners", "Show incoming alerts", g::BELL, 0xff9cab, a.in_pill, |c| c.alerts.in_pill ^= true),
+            toggle("Notification list", "In the Home panel", g::HOME, 0x83c8ff, c.home.notifications, |c| c.home.notifications ^= true),
+            toggle("Login codes", "Offer detected codes", g::KEY, 0xfcd27b, a.codes, |c| c.alerts.codes ^= true),
+            Feature { name: "Windows banners", hint: "System notification settings", icon: g::SETTINGS, color: 0xbdadff, on: None, act: Act::Url("ms-settings:notifications".into()) },
+        ],
+        false,
+    );
+    if a.in_pill && pill {
+        l.note("For one banner per alert, turn off pill banners or disable the corresponding Windows banners.");
+    }
+    l.section("Controls");
+    l.tiles(
+        &[
+            toggle("Volume keys", "Show volume in the pill", g::SPEAKER, 0x8adbc8, g.media_keys, |c| c.general.media_keys ^= true),
+            toggle("Clipboard", if c.feeds.clipboard { "Win+V" } else { "Enable history in Privacy" }, g::COPY, 0x81c6ff, g.clips_key, |c| c.general.clips_key ^= true),
+            toggle("Screenshots", "Offer in the pill", g::CAMERA, 0xffcc8b, a.shots, |c| c.alerts.shots ^= true),
+            toggle("Spring snapping", "Animate tile changes", g::BOLT, 0xe5a0ff, b.spring_snap, |c| c.bar.spring_snap ^= true),
+        ],
+        false,
+    );
+    l.section("Bar islands");
+    let islands = [
+        (Island::Memory, g::MEMORY, 0x8ac0ff),
+        (Island::Cpu, g::CPU, 0xffb479),
+        (Island::Disk, g::DISK, 0xf3cc83),
+        (Island::Network, g::NETWORK, 0x81dec1),
+        (Island::Ai, g::BOLT, 0xdca1fd),
+        (Island::Github, g::CODE, 0x80caf9),
+        (Island::ScreenTime, g::CLOCK, 0xf7a3bc),
+        (Island::Wallpaper, g::PICTURE, 0x93d9c5),
+        (Island::ShowDesktop, g::SCREEN, 0xc3adff),
+    ];
+    let mut tiles: Vec<_> = islands
+        .into_iter()
+        .map(|(i, icon, color)| {
+            let on = b.order.contains(&i);
+            Feature { name: island_name(i), hint: "", icon, color, on: Some(on), act: island_action(i, on) }
+        })
+        .collect();
+    tiles.push(Feature { name: "Tray icons", hint: "Choose pinned icons", icon: g::PIN, color: 0xffbb8a, on: None, act: Act::Open(What::Quick(Quick::Tray)) });
+    l.tiles(&tiles, true);
+    l.button("Bar settings", "Position, auto-hide and multiple displays", "Configure", Act::Open(What::Settings(Page::Bar)));
+}
+
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -291,6 +453,7 @@ fn rows(l: &mut List, p: Page) {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
         }
+        Page::Features => features(l),
         Page::Spaces => spaces(l),
         Page::Bar => {
             l.section(tr("Window management"));
@@ -323,7 +486,7 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                l.switch(island_name(i), "", on, island_action(i, on));
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));

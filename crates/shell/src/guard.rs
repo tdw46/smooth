@@ -72,6 +72,9 @@ pub fn watch(pid: u32) {
     }
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);
+    if running() {
+        return;
+    }
     taskbar::settle();
     // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
     let (code, lived) = code;
@@ -79,7 +82,6 @@ pub fn watch(pid: u32) {
         if let Ok(exe) = std::env::current_exe() {
             let _ = Command::new(exe).spawn();
         }
-        return;
     }
     // Explorer itself may be down, or just starting. Wait until there is a taskbar to give back,
     // unless another copy has taken over.
@@ -88,10 +90,15 @@ pub fn watch(pid: u32) {
             break;
         }
         std::thread::sleep(second);
+        if running() {
+            break;
+        }
         taskbar::restore();
         if !taskbar::hidden() {
             std::thread::sleep(second * 2);
-            taskbar::settle();
+            if !running() {
+                taskbar::settle();
+            }
         }
     }
 }

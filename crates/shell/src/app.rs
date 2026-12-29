@@ -225,7 +225,7 @@ pub struct App {
     listening: Option<String>,
     used: (String, i64),
     /// The last notification shown, and when.
-    said: (String, Instant),
+    said: crate::features::RecentAlerts,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -340,7 +340,7 @@ impl App {
             visible: true,
             listening: None,
             used: (String::new(), util::now()),
-            said: (String::new(), Instant::now()),
+            said: Default::default(),
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -536,7 +536,7 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let bar = self.st.cfg.bar.enabled && self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -615,7 +615,7 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+                let bar = self.st.cfg.bar.enabled && self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
@@ -694,7 +694,7 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => self.sync_taskbar(),
             Tick::Tip => self.show_tip(),
             Tick::ShelfHover => self.reveal_spaces(),
             Tick::Unhover => {
@@ -883,9 +883,7 @@ impl App {
                     self.request_desktop(crate::desktops::Request::Reconnect);
                 }
                 // A new taskbar knows nothing about the old one, nor about our strips.
-                if !self.run.trial && !crate::companion() {
-                    taskbar::cover_again();
-                }
+                self.sync_taskbar();
                 for s in &mut self.screens {
                     s.forget_strip();
                 }
@@ -1115,7 +1113,7 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
-                if !self.run.trial && !crate::companion() {
+                if self.owns_taskbar() {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
                 }
@@ -1413,6 +1411,7 @@ impl App {
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
+                self.failed = 0;
                 self.take_over();
             } else {
                 self.reserve();
@@ -1425,7 +1424,9 @@ impl App {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
                 tray::stop();
-                taskbar::give_back(Duration::ZERO);
+                if !crate::companion() {
+                    taskbar::give_back(Duration::ZERO);
+                }
             }
         }
         self.wallpaper();
@@ -1440,22 +1441,37 @@ impl App {
             self.volume_shown();
         }
     }
+    fn standalone(&self) -> bool {
+        !self.run.trial && !crate::companion()
+    }
+    fn owns_taskbar(&self) -> bool {
+        self.standalone() && self.failed < GIVE_BACK && self.st.cfg.bar.enabled && self.st.cfg.general.replace_taskbar
+    }
+    fn sync_taskbar(&self) {
+        if self.owns_taskbar() {
+            taskbar::cover_again();
+        } else if self.standalone() && taskbar::hidden() {
+            taskbar::give_back(Duration::ZERO);
+        }
+    }
     pub(crate) fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
-        let win_only = !self.run.trial && self.game && g.win_key;
+        let start = g.win_key && self.st.cfg.bar.start;
+        let media = g.media_keys && self.st.cfg.bar.enabled && self.st.cfg.bar.pill;
+        let win_only = !self.run.trial && self.game && start;
         keys::WIN_ONLY.store(win_only, Relaxed);
-        keys::WIN.store(on && g.win_key, Relaxed);
+        keys::WIN.store(on && start, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         let overview = on && g.mission_control && !self.st.mission.data.desktops.is_empty();
         keys::OVERVIEW.store(overview, Relaxed);
-        keys::VOLUME.store(on && g.media_keys, Relaxed);
+        keys::VOLUME.store(on && media, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || overview || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || overview || on && (start || media || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1471,11 +1487,11 @@ impl App {
             self.st.mission = Default::default();
         }
         self.take_keys();
-        let g = &self.st.cfg.general;
         let on = !self.run.trial;
+        self.cancel(Tick::Cover);
         if on && crate::companion() {
             tray::start(self.link.post(Msg::Tray));
-        } else if on && g.replace_taskbar {
+        } else if self.owns_taskbar() {
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -1491,8 +1507,8 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && (c.general.replace_taskbar || crate::companion()) && !self.run.trial;
+        wins::FOLLOW.store(c.bar.enabled && c.bar.hide == Hide::Covered, Relaxed);
+        let on = c.bar.enabled && c.bar.reserve_space && c.bar.hide == Hide::Never && (self.owns_taskbar() || crate::companion()) && !self.run.trial;
         let top = (c.bar.edge == Edge::Top) as i32;
         win::bands(self.screens.iter().filter(|s| !s.overview_only).map(|s| (s.m.x, s.m.y, (top << 12) | if on { s.band_height().clamp(0, 4095) } else { 0 })).collect());
         for s in &mut self.screens {
@@ -1705,6 +1721,9 @@ impl App {
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
+        if !self.st.cfg.bar.enabled || !self.st.cfg.bar.pill {
+            return false;
+        }
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
@@ -1800,7 +1819,8 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.cfg.bar.floating_panels || !self.st.cfg.bar.pill => Island::Apps,
+            What::Home if !self.st.cfg.bar.pill => Island::Status,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
@@ -1825,7 +1845,9 @@ impl App {
         if fresh && self.panel() == Some(&What::Overview) {
             self.leave_overview();
         }
-        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.st.defaults.reviewing = false;
+        let fallback = self.screen(monitor).map_or(0., |s| s.m.w as f32 / s.scale * 0.5);
+        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(fallback, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
@@ -2035,10 +2057,7 @@ impl App {
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
-        let text = format!("{}\n{}", n.title, n.body);
-        let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
-        self.said = (text, Instant::now());
-        if again || self.told_by_shot(&n.aumid) {
+        if !self.st.cfg.bar.enabled || !self.st.cfg.bar.pill || self.said.duplicate(&n.title, &n.body, Instant::now()) || self.told_by_shot(&n.aumid) {
             return;
         }
         // The agents of T3 Code are told about by `agents`, which knows the thread.
@@ -2333,13 +2352,36 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.mission_control, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (
+                g.replace_taskbar,
+                g.win_key,
+                g.alt_tab,
+                g.mission_control,
+                g.media_keys,
+                g.clips_key && c.feeds.clipboard,
+                c.home.notifications,
+                c.bar.reserve_space,
+                c.bar.hide,
+                c.bar.enabled,
+                c.bar.pill,
+                c.bar.start,
+            )
         };
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
         }
-        if !now.alerts.shots || !now.feeds.clipboard {
+        let pill = now.bar.enabled && now.bar.pill;
+        if !pill || !now.alerts.codes {
+            self.st.code = None;
+        }
+        if !pill || was.alerts.in_pill && !now.alerts.in_pill {
+            self.st.toast = None;
+        }
+        if !pill || !now.general.media_keys {
+            self.st.volume_until = None;
+        }
+        if !pill || !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
         if was.weather.town != now.weather.town {

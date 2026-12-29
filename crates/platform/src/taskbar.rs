@@ -168,6 +168,7 @@ pub fn cover_again() {
 }
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
+    RETURNED.store(true, SeqCst);
     ask(restore);
     if !time.is_zero() {
         finish(time);

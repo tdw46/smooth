@@ -83,7 +83,8 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 - [x] [Resume previous session](#resume-previous-session) — opt-in local snapshots and explicit restore.
 - [x] [Reversible app motion](#reversible-app-motion) — interruptible dock springs and icon feedback for confirmed launches and closes.
 - [x] [Alt+Tab layouts](#alttab-layouts) — six views with shared selection, live previews and a native fallback.
-- [ ] **Next milestone** — 3A · Bar, Start and notifications. Review current behavior and add the Features page.
+- [x] [Features](#features) — one page for the bar, Start, notifications and reversible Windows controls.
+- [ ] **Next milestone** — 3B · Search and calculator. Extend search, add a keypad and support reusable calculation history.
 
 ### Saved Spaces
 
@@ -122,6 +123,16 @@ With Alt held, press Tab or Shift+Tab to move through all windows. Press F6 to c
 The glass follows the bar material settings and reduced motion skips springs. Large sets page with the selection. Hover keeps preview positions stable. Spatial map samples window bounds once per opening and uses Grid if the previews would be too small for controls.
 
 **Verification** · `feature/switcher-search` at `0156b70` builds on evaluation main `aefb397` for shared glass, motion and safe close handling. Run `cargo test -p smooth-shell switcher_reopens_during_its_spring -- --ignored` on a signed-in Windows desktop. This exercises all layouts with a real offscreen window. Use `--render switcher sample.png layout=carousel` for demo previews. The other layout values are `grid`, `ribbon`, `list`, `spatial` and `stack`. The prior evaluation executable is `smooth-before-F22AF8E5DF7C.exe`.
+
+### Features
+
+Open **Settings → Features** to control Start, the center pill, the switcher, Mission Control, snapping, alerts and individual islands. Hiding the pill pauses its alerts and volume controls without dropping its position. The notification list can keep receiving updates independently. Smooth suppresses repeated title and body pairs for four seconds. **Windows banners** opens the separate system settings to choose a single source for banners.
+
+Choose **Windows defaults → Review**. In a standalone session, Apply returns the taskbar and shortcuts to Windows. Run Smooth again to reopen Settings. In a rustyfiles shell session the dock and Start stay available. **Desktop shell** opens the separate shell preferences in rustyfiles. Review never changes sign-in. **Undo** restores affected switches until Smooth restarts. Pins, island order and saved layouts remain intact.
+
+**Verification** · `feature/bar-panels` at `96a10e3` builds on evaluation main `385a92c` for the shell bridge, switcher and window controls. Run `cargo test -p smooth-shell native_pill_controls -- --ignored` on a signed-in Windows desktop for drag ownership, hidden surfaces and panel fallback. Use `--render settings-features sample.png companion mission` with optional `more` or `review` for sample views. The prior evaluation executable is `smooth-before-ED427C76D78B.exe`.
+
+**Recovery checks** · In an isolated Explorer session, disable replacement while the cover timer is pending. Verify that a subsequent taskbar recreation leaves the original bar and auto-hide state intact. Exercise crash recovery with and without an available Explorer taskbar. Repeat after a Windows update. These checks remain outside the live companion test.
 
 ### Review order
 
