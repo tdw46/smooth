@@ -30,12 +30,78 @@ fn apple_windows() -> Vec<HWND> {
     windows
 }
 
-fn scrubber(duration: f64) -> Option<IUIAutomationRangeValuePattern> {
+fn client() -> Option<IUIAutomation2> {
     unsafe {
         let ui: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
         ui.SetAutoSetFocus(false).ok()?;
         ui.SetConnectionTimeout(500).ok()?;
         ui.SetTransactionTimeout(600).ok()?;
+        Some(ui)
+    }
+}
+fn repeat_mode(label: &str) -> Option<i32> {
+    match label.trim().to_ascii_lowercase().as_str() {
+        "do not repeat" | "repeat off" | "repeat none" | "repeat: off" => Some(0),
+        "repeat one" | "repeat one song" | "repeat song" | "repeat track" | "repeat: one" => Some(1),
+        "repeat all" | "repeat all songs" | "repeat queue" | "repeat: all" => Some(2),
+        _ => None,
+    }
+}
+
+pub(super) struct Buttons {
+    shuffle: IUIAutomationTogglePattern,
+    repeat: IUIAutomationElement,
+}
+
+impl Buttons {
+    fn find() -> Option<Self> {
+        unsafe {
+            let ui = client()?;
+            for hwnd in apple_windows() {
+                let Ok(root) = ui.ElementFromHandle(hwnd) else { continue };
+                let button = |id: &str| {
+                    let cond = ui.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id)).ok()?;
+                    let b = root.FindFirst(TreeScope_Descendants, &cond).ok()?;
+                    (b.CurrentProcessId().ok()? as u32 == crate::wins::pid(hwnd) && b.CurrentControlType().ok()? == UIA_ButtonControlTypeId && b.CurrentIsEnabled().ok()?.as_bool()).then_some(b)
+                };
+                let (Some(shuffle), Some(repeat)) = (button("ShuffleButton"), button("RepeatButton")) else { continue };
+                return Some(Self { shuffle: shuffle.GetCurrentPatternAs(UIA_TogglePatternId).ok()?, repeat });
+            }
+        }
+        None
+    }
+    fn values(&self) -> Option<(bool, Option<i32>)> {
+        unsafe {
+            let shuffled = self.shuffle.CurrentToggleState().ok()? == ToggleState_On;
+            let label = self.repeat.CurrentName().ok()?.to_string();
+            Some((shuffled, repeat_mode(&label)))
+        }
+    }
+    pub(super) fn refresh(cache: &mut Option<Self>, track: &mut Track) {
+        let modes = cache.as_ref().and_then(Self::values).or_else(|| {
+            *cache = Self::find();
+            cache.as_ref()?.values()
+        });
+        if let Some((shuffle, repeat)) = modes {
+            track.shuffle = Some(shuffle);
+            track.repeat = repeat.or(track.repeat);
+        }
+    }
+    pub(super) fn apply(&self, cmd: Cmd) -> bool {
+        let Some((shuffle, repeat)) = self.values() else { return false };
+        unsafe {
+            match cmd {
+                Cmd::Shuffle(_, want) => want == shuffle || self.shuffle.Toggle().is_ok(),
+                Cmd::Repeat(_, want) if repeat.is_some() => Some(want) == repeat || self.repeat.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|v| v.Invoke()).is_ok(),
+                _ => false,
+            }
+        }
+    }
+}
+
+fn scrubber(duration: f64) -> Option<IUIAutomationRangeValuePattern> {
+    unsafe {
+        let ui = client()?;
         let cond = ui.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("LCDScrubber")).ok()?;
         for hwnd in apple_windows() {
             let Ok(root) = ui.ElementFromHandle(hwnd) else { continue };
@@ -77,6 +143,53 @@ pub(super) fn send(s: &Session, track: &Track, seconds: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn apple_repeat_states_are_distinct() {
+        assert_eq!(repeat_mode("Do Not Repeat"), Some(0));
+        assert_eq!(repeat_mode("Repeat All"), Some(2));
+        assert_eq!(repeat_mode("Repeat One"), Some(1));
+        assert_eq!(repeat_mode("Repeat"), None);
+    }
+
+    #[test]
+    #[ignore = "requires Apple Music as the active player"]
+    fn native_apple_controls() -> Result<()> {
+        use std::{sync::mpsc, time::Duration};
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        }
+        let (tx, rx) = mpsc::channel();
+        let cmd = start(
+            Arc::new(move |t| {
+                let _ = tx.send(t);
+            }),
+            Arc::new(|_| {}),
+        );
+        let initial = rx.recv_timeout(Duration::from_secs(4)).unwrap().unwrap();
+        assert!(apple(&initial.app));
+        let buttons = Buttons::find().unwrap();
+        let (shuffle, repeat) = buttons.values().unwrap();
+        assert!(repeat.is_some());
+        cmd.send(Cmd::Modes(true)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let now = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap().unwrap();
+            if (now.shuffle, now.repeat) == (Some(shuffle), repeat) {
+                eprintln!("Apple and Smooth agree on shuffle={shuffle} repeat={repeat:?}");
+                break;
+            }
+        }
+        cmd.send(Cmd::Modes(false)).unwrap();
+        if initial.shuffle.is_none() && initial.repeat.is_none() {
+            loop {
+                let now = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap().unwrap();
+                if now.shuffle.is_none() && now.repeat.is_none() {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
     #[test]
     fn apple_control_is_bound_to_the_packaged_player() {
         assert!(apple("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"));
@@ -143,7 +256,7 @@ mod tests {
             false
         };
         let moved = check(target);
-        let same = s.TryGetMediaPropertiesAsync()?.join()?.Title()?.to_string() == original.title;
+        let same = s.TryGetMediaPropertiesAsync()?.join()?.Title()? == original.title.as_str();
         let restored = same && check(saved);
         assert!(moved && restored);
         Ok(())

@@ -75,6 +75,7 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(u64, f64),
+    Modes(bool),
     Shuffle(u64, bool),
     Repeat(u64, i32),
     Current(u64, Button),
@@ -267,8 +268,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut sequence = 0;
         let mut current_key = 0;
         let mut recheck = None;
+        let mut buttons: Option<seek::Buttons> = None;
+        let mut watch_modes = false;
+        let mut next_poll = Instant::now();
         let mut all: Vec<Session> = vec![];
         loop {
+            if let Cmd::Modes(on) = cmd {
+                watch_modes = on;
+            }
             if cmd == Cmd::Sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
                 // A stale preview click must never control a replacement session.
@@ -321,6 +328,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     });
                 let same = matches!((&watch,&chosen),(Some(w),Some(c)) if w.session==*c);
                 if !same {
+                    buttons = None;
                     song = Default::default();
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     cmd = Cmd::Song;
@@ -333,8 +341,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Current(key, button) if key == current_key => Transport::press(s, button),
-                    Cmd::Shuffle(key, b) if key == current_key => s.TryChangeShuffleActiveAsync(b).map(|_| ()),
-                    Cmd::Repeat(key, m) if key == current_key => s.TryChangeAutoRepeatModeAsync(windows::Media::MediaPlaybackAutoRepeatMode(m)).map(|_| ()),
+                    Cmd::Shuffle(key, _) | Cmd::Repeat(key, _) if key == current_key && buttons.as_ref().is_some_and(|b| b.apply(cmd)) => Ok(()),
+                    Cmd::Shuffle(key, b) if key == current_key => s.TryChangeShuffleActiveAsync(b).and_then(|op| op.join()).map(|_| ()),
+                    Cmd::Repeat(key, m) if key == current_key => s.TryChangeAutoRepeatModeAsync(windows::Media::MediaPlaybackAutoRepeatMode(m)).and_then(|op| op.join()).map(|_| ()),
                     Cmd::Seek(key, seconds) => {
                         recheck = last.as_ref().filter(|track| track.key == key && key == current_key && seek::send(s, track, seconds)).map(|_| (key, seconds, Instant::now()));
                         Ok(())
@@ -356,7 +365,20 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, current_key, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let mut now = watch.as_ref().and_then(|w| read(&w.session, current_key, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let active = watch_modes && now.as_ref().is_some_and(|t| seek::apple(&t.app));
+            if let Some(track) = now.as_mut().filter(|_| active) {
+                let requested = matches!(cmd, Cmd::Shuffle(..) | Cmd::Repeat(..));
+                if requested || matches!(cmd, Cmd::Modes(true) | Cmd::Song | Cmd::Select(_) | Cmd::Sessions) || Instant::now() >= next_poll {
+                    seek::Buttons::refresh(&mut buttons, track);
+                    next_poll = Instant::now() + std::time::Duration::from_millis(if requested { 100 } else { 1500 });
+                } else if let Some(previous) = last.as_ref().filter(|t| t.key == track.key) {
+                    track.shuffle = previous.shuffle;
+                    track.repeat = previous.repeat;
+                }
+            } else {
+                buttons = None;
+            }
             let seeking = matches!(cmd, Cmd::Seek(..)) || recheck.is_some();
             if let Some((key, seconds, since)) = recheck {
                 if now.as_ref().is_none_or(|t| t.key != key || (t.now() - seconds).abs() <= 1.) || since.elapsed().as_millis() >= 900 || cmd == Cmd::Song {
@@ -367,8 +389,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 last = now.clone();
                 post(now);
             }
-            cmd = if recheck.is_some() {
-                match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+            cmd = if recheck.is_some() || active {
+                let wait = if recheck.is_some() { std::time::Duration::from_millis(100) } else { next_poll.saturating_duration_since(Instant::now()) };
+                match rx.recv_timeout(wait) {
                     Ok(c) => c,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Cmd::Changed,
                     Err(_) => break,
