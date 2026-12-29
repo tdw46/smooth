@@ -171,6 +171,7 @@ fn layout_hover_reaches_all_cards_and_resets_outside() {
 }
 
 pub struct Adaptive {
+    space: plan::vacancy::Space,
     shelf: Option<LayoutShelf>,
     zone: Option<Tiling>,
     local: bool,
@@ -203,7 +204,21 @@ impl Adaptive {
                 restored.push(old);
             }
         }
-        Self { shelf: None, zone: None, local: false, waiting: false, pending, maximized, monitor: m.id, tiles, plan: None, restored, priority: Vec::new(), start: Instant::now() }
+        Self {
+            space: Default::default(),
+            shelf: None,
+            zone: None,
+            local: false,
+            waiting: false,
+            pending,
+            maximized,
+            monitor: m.id,
+            tiles,
+            plan: None,
+            restored,
+            priority: Vec::new(),
+            start: Instant::now(),
+        }
     }
 
     fn menu(list: &[wins::Win], m: &util::Monitor, before: isize, active: isize, history: &[(isize, u32)]) -> Self {
@@ -253,11 +268,15 @@ impl Adaptive {
         self.ready(scale)
     }
 
-    fn local_plan(&self, work: Rect, gap: f32, at: (i32, i32)) -> Option<Plan> {
-        let at = (at.0 as f32, at.1 as f32);
+    fn panes(&self) -> Vec<(Rect, (f32, f32))> {
         let count = self.maximized.map_or(self.tiles.len(), |(n, _)| n);
-        let panes: Vec<_> = self.tiles[..count].iter().map(|t| (t.visible(), t.minimum())).collect();
-        plan::insert::over(&panes, gap, at).or_else(|| {
+        self.tiles[..count].iter().map(|t| (t.visible(), t.minimum())).collect()
+    }
+
+    fn local_plan(&self, work: Rect, gap: f32, at: (i32, i32), released: bool) -> Option<Plan> {
+        let at = (at.0 as f32, at.1 as f32);
+        let panes = self.panes();
+        self.space.target(&panes, gap, at, released).or_else(|| {
             if panes.iter().skip(1).any(|(r, _)| r.inset(-gap, -gap).contains(at.0, at.1)) {
                 return Some(Plan::free());
             }
@@ -280,6 +299,7 @@ pub struct Drag {
     tile: Tile,
     button: VIRTUAL_KEY,
     adaptive: Option<Adaptive>,
+    departure: Option<Adaptive>,
     divider: Option<Divider>,
     alt: bool,
     restore: (f32, f32),
@@ -299,7 +319,7 @@ impl Drag {
         if tile.window.live_resize() {
             shrink.go(now, 0.78, motion.follow());
         }
-        Self { tile, button, adaptive: None, divider: None, alt: false, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
+        Self { tile, button, adaptive: None, departure: None, divider: None, alt: false, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
     }
     fn frame(&self, at: (i32, i32), factor: f32) -> Rect {
         let (w, h) = self.tile.compact(factor);
@@ -511,6 +531,9 @@ impl App {
             return;
         }
         let mut drag = Drag::new(tile, grip, p.button, self.motion, Instant::now());
+        if let Some(first) = p.probe {
+            drag.tile = first;
+        }
         drag.divider = divider;
         drag.alt = p.alt;
         if let Some(size) = self.snap_sizes.get(w).or(p.normal) {
@@ -531,8 +554,13 @@ impl App {
         if let Some(divider) = d.divider.take() {
             divider.rollback();
         }
-        let Some(plan) = d.adaptive.take() else { return };
-        self.glides.retain(|g| g.window.h != d.tile.window.h);
+        for plan in d.adaptive.take().into_iter().chain(d.departure.take()) {
+            self.restore_preview(plan);
+        }
+    }
+
+    fn restore_preview(&mut self, plan: Adaptive) {
+        self.glides.retain(|g| g.window.h != plan.tiles[0].window.h);
         let now = Instant::now();
         for t in plan.plan.iter().flat_map(|p| &p.order).filter(|&&i| i != 0).map(|&i| plan.tiles[i]) {
             if let Some(from) = t.window.bounds() {
@@ -549,11 +577,65 @@ impl App {
         }
     }
 
-    fn adapt_drag(&mut self, d: &mut Drag, m: &util::Monitor, work: Rect, at: (i32, i32)) -> bool {
-        if d.adaptive.as_ref().is_some_and(|a| a.monitor != m.id) {
-            self.rollback_layout(d);
+    fn capture_layout(&self, tile: Tile, m: &util::Monitor, work: Rect) -> Adaptive {
+        let mut a = Adaptive::begin(&self.lister.list(), m, Some(tile));
+        let gap = (8. * m.scale).round();
+        let slots = self.zones.get(&m.id).map_or(&[][..], Vec::as_slice);
+        a.space = plan::vacancy::Space::new(&a.panes(), work.inset(gap, gap), gap, slots, tile.window.monitor() == m.id, a.maximized.is_some());
+        a
+    }
+
+    fn commit_layout(&mut self, a: Adaptive) {
+        if let Some(plan) = &a.plan {
+            if !plan.order.is_empty() {
+                let slots = if a.local { a.space.zones(plan, &a.panes(), self.zones.get(&a.monitor).map_or(&[], Vec::as_slice)) } else { plan.slots.clone() };
+                if slots.len() < 2 && self.zones.remove(&a.monitor).is_some() {
+                    self.take_keys();
+                } else {
+                    self.remember_slots(a.monitor, slots);
+                }
+                for &i in &plan.order {
+                    let t = a.tiles[i];
+                    self.snap_sizes.save(t.window, (t.original.w, t.original.h));
+                }
+            }
         }
-        let a = d.adaptive.get_or_insert_with(|| Adaptive::begin(&self.lister.list(), m, Some(d.tile)));
+        a.finish(true);
+    }
+
+    fn adapt_drag(&mut self, d: &mut Drag, m: &util::Monitor, work: Rect, at: (i32, i32)) -> bool {
+        let origin = d.tile.window.monitor();
+        if d.adaptive.as_ref().is_some_and(|a| a.monitor != m.id) {
+            if let Some(a) = d.adaptive.take() {
+                if a.monitor == origin {
+                    d.departure = Some(a);
+                } else {
+                    self.restore_preview(a);
+                }
+            }
+        }
+        if d.adaptive.is_none() {
+            if m.id == origin {
+                d.adaptive = d.departure.take();
+            } else {
+                if d.departure.is_none() {
+                    if let Some(start) = util::monitors().into_iter().find(|s| s.id == origin) {
+                        let band = self.screen(origin).map_or(0, |s| s.band_height());
+                        if let Some(area) = wins::work_area(&start, self.st.cfg.bar.edge == Edge::Top, band) {
+                            d.departure = Some(self.capture_layout(d.tile, &start, area));
+                        }
+                    }
+                }
+                if let Some(a) = &mut d.departure {
+                    let old = a.plan.take().map(|p| p.order).unwrap_or_default();
+                    a.shelf = None;
+                    a.local = true;
+                    a.plan = Some(a.space.departure());
+                    self.animate_layout(a, old);
+                }
+            }
+        }
+        let a = d.adaptive.get_or_insert_with(|| self.capture_layout(d.tile, m, work));
         let gap = (8. * m.scale).round();
         let point = ((at.0 as f32).clamp(work.x + gap, work.right() - gap - 1.), (at.1 as f32).clamp(work.y + gap, work.bottom() - gap - 1.));
         let scale = m.scale * self.st.cfg.general.size.factor();
@@ -566,14 +648,14 @@ impl App {
         }
         let choice = shelf.choice;
         let was_waiting = std::mem::take(&mut a.waiting);
-        let mut local = choice.is_none().then(|| a.local_plan(work, gap, at)).flatten();
+        let mut local = choice.is_none().then(|| a.local_plan(work, gap, at, d.released.is_some())).flatten();
         if local.is_none() && (!a.pending.is_empty() || !a.restored.is_empty()) {
             if !a.restore_for_drag(choice.is_some(), m.scale) {
                 a.waiting = true;
                 return true;
             }
             if choice.is_none() {
-                local = a.local_plan(work, gap, at);
+                local = a.local_plan(work, gap, at, d.released.is_some());
             }
         }
         if choice.is_none() && local.is_none() && layout_zone(work, point, gap, None).is_none() {
@@ -602,12 +684,19 @@ impl App {
             }
             a.local = false;
         }
-        let Some(p) = &a.plan else {
+        if a.plan.is_none() {
             self.rollback_layout(d);
             return false;
-        };
-        if p.order.is_empty() {
-            self.glides.retain(|g| g.window.h != d.tile.window.h);
+        }
+        self.animate_layout(a, old);
+        d.pending = None;
+        true
+    }
+
+    fn animate_layout(&mut self, a: &Adaptive, old: Vec<usize>) {
+        let Some(p) = &a.plan else { return };
+        if !p.moves_active() && old.contains(&0) {
+            self.glides.retain(|g| g.window.h != a.tiles[0].window.h);
         }
         let now = Instant::now();
         let mut motion = self.motion;
@@ -623,8 +712,6 @@ impl App {
         if !self.glides.is_empty() {
             self.after(Tick::Glide, 8);
         }
-        d.pending = None;
-        true
     }
 
     fn layout_shelf(&mut self, shelf: Option<LayoutShelf>) {
@@ -717,33 +804,26 @@ impl App {
             if self.adapt_drag(&mut d, &monitor, work, at) {
                 self.layout_shelf(d.adaptive.as_ref().and_then(|a| a.shelf).filter(|_| held));
                 self.outline(None);
-                let free = d.adaptive.as_ref().is_some_and(|a| !a.waiting && a.plan.as_ref().is_some_and(|p| p.order.is_empty()));
+                let free = d.adaptive.as_ref().is_some_and(|a| !a.waiting && a.plan.as_ref().is_some_and(|p| !p.moves_active()));
                 if free && held {
                     d.move_frame(w, current, at, now);
                 }
                 if held || d.adaptive.as_ref().is_some_and(|a| a.waiting || a.plan.is_none()) {
                     self.drag_window = Some(d);
                     self.after(Tick::TitleDrag, 8);
-                } else if free {
-                    self.snap_sizes.forget(w.h);
-                    if let Some(a) = d.adaptive.take() {
-                        a.finish(false);
-                    }
-                    if Glide::place(&mut self.glides, w, current, d.free(at, work), self.motion, now) {
-                        self.after(Tick::Glide, 8);
-                    }
-                    self.after(Tick::Windows, 120);
                 } else if let Some(a) = d.adaptive.take() {
-                    self.snap_sizes.save(w, d.restore);
-                    if let Some(plan) = &a.plan {
-                        let slots = if a.local { plan.preserving(self.zones.get(&a.monitor).map_or(&[], Vec::as_slice)) } else { plan.slots.clone() };
-                        self.remember_slots(a.monitor, slots);
-                        for &i in &plan.order {
-                            let t = a.tiles[i];
-                            self.snap_sizes.save(t.window, (t.original.w, t.original.h));
+                    if free {
+                        self.snap_sizes.forget(w.h);
+                        if Glide::place(&mut self.glides, w, current, d.free(at, work), self.motion, now) {
+                            self.after(Tick::Glide, 8);
                         }
+                    } else {
+                        self.snap_sizes.save(w, d.restore);
                     }
-                    a.finish(true);
+                    if let Some(source) = d.departure.take() {
+                        self.commit_layout(source);
+                    }
+                    self.commit_layout(a);
                     self.after(Tick::Windows, 120);
                 }
                 return;
@@ -924,9 +1004,25 @@ mod tests {
         apply(&batch);
         let before = layout(&pair, work);
         let participants = [before[0].0, before[1].0];
+        let gap = (8. * m.scale).round();
+        let full = work.inset(gap, gap);
+        let mut source = Adaptive::begin(&pair, &m, Some(participants[1]));
+        let panes = source.panes();
+        source.space = plan::vacancy::Space::new(&panes, full, gap, &[], true, false);
+        let fill = source.space.departure();
+        assert_eq!(fill.order, [1]);
+        assert_eq!(fill.slots, [full]);
+        apply(&fill.targets(&source.tiles));
+        apply(&batch);
+        let vacant = plan::vacancy::Space::new(&panes, full, gap, &[], false, false);
+        let incoming = vacant.target(&panes, gap, panes[0].0.center_point(), true).unwrap();
+        assert_eq!(incoming.order, [0]);
+        assert_eq!(incoming.slots, [panes[0].0]);
+        assert_eq!(incoming.targets(&source.tiles)[0].1, source.tiles[0].original);
+        println!("Source expansion and vacant tile placement verified");
         let a = Adaptive::begin(&pair, &m, Some(participants[0]));
         let target = a.tiles[1].visible();
-        let local = a.local_plan(work, (8. * m.scale).round(), (target.cx() as i32, target.y as i32 + 12)).unwrap();
+        let local = a.local_plan(work, (8. * m.scale).round(), (target.cx() as i32, target.y as i32 + 12), true).unwrap();
         assert_eq!(local.order, [0, 1]);
         assert_eq!(local.slots[0].y, target.y);
         assert_eq!(local.slots[1].bottom(), target.bottom());
