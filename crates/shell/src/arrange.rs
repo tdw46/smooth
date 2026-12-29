@@ -4,7 +4,10 @@ use crate::views::topic;
 use smooth_core::arrange::Layout;
 use smooth_core::config::Edge;
 use smooth_core::config::Tiling;
+mod arrows;
 mod divider;
+pub(crate) use arrows::Zones;
+pub(crate) type ArrowRestore = (isize, u32, isize, Rect, (f32, f32), Instant);
 mod plan;
 mod preview;
 use divider::Divider;
@@ -289,6 +292,7 @@ impl App {
             self.say(smooth_core::i18n::tr("Window layouts"), smooth_core::i18n::tr("No resizable windows on this display"));
             return a.finish(false);
         };
+        self.remember_slots(m.id, plan.slots.clone());
         for (t, to) in plan.targets(&a.tiles) {
             if let Some(from) = t.window.bounds().filter(|_| t.window.native_loop() == Some(false)) {
                 if Glide::place(&mut self.glides, t.window, from, to, motion, now) {
@@ -334,13 +338,19 @@ impl App {
         let at = util::cursor();
         let display = util::monitor_at(at.0, at.1);
         self.drag_display(display);
-        let Some(s) = self.screen(display) else { return };
+        let Some(m) = self.screen(display).map(|s| s.m.clone()).or_else(|| util::monitors().into_iter().find(|m| m.id == display)) else { return };
         if Tile::maximized_size(p.h).is_some() {
             self.pulling = Some(p);
             self.after(Tick::TitleDrag, 8);
             return;
         }
-        let Some(tile) = Tile::capture(p.h, s.m.id, s.m.scale) else {
+        let Some(tile) = Tile::capture(p.h, m.id, m.scale).or_else(|| {
+            let id = util::monitor_at(p.at.0, p.at.1);
+            if id == display {
+                return None;
+            }
+            Tile::capture(p.h, id, m.scale)
+        }) else {
             if p.caption || p.start.elapsed() < Duration::from_millis(100) {
                 self.pulling = Some(p);
                 self.after(Tick::TitleDrag, 12);
@@ -354,8 +364,8 @@ impl App {
         } else if p.caption || (p.at != at && w.caption(p.at)) {
             p.at
         } else {
-            let gap = (8. * s.m.scale).round();
-            let work = wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height());
+            let gap = (8. * m.scale).round();
+            let work = wins::work_area(&m, self.st.cfg.bar.edge == Edge::Top, self.screen(display).map_or(0, |s| s.band_height()));
             let tiled = |t: Tile| {
                 self.snap_sizes.get(t.window).is_some()
                     || work.is_some_and(|area| {
@@ -374,7 +384,7 @@ impl App {
                     .list()
                     .into_iter()
                     .filter(|x| x.hwnd != w.h && !x.minimized && x.monitor == display)
-                    .filter_map(|x| Tile::capture(x.hwnd, display, s.m.scale))
+                    .filter_map(|x| Tile::capture(x.hwnd, display, m.scale))
                     .filter(|t| tiled(*t) && t.window.native_loop() == Some(false)),
             );
             divider = Divider::find(&tiles, p.at, gap);
@@ -555,21 +565,31 @@ impl App {
                 self.drag_window = Some(d);
                 self.after(Tick::TitleDrag, 8);
             } else {
+                if let Some(slots) = self.zones.get_mut(&d.screen) {
+                    let changes = divider.changes(at);
+                    for slot in slots.iter_mut() {
+                        if let Some((_, new)) = changes.iter().find(|(old, _)| arrows::same(*old, *slot)) {
+                            *slot = *new;
+                        }
+                    }
+                }
                 self.after(Tick::Windows, 40);
             }
             return;
         }
+        let id = util::monitor_at(at.0, at.1);
         let near = self.screen(d.screen).and_then(|s| seam(&s.m, at));
-        if near.is_none() {
-            d.screen = util::monitor_at(at.0, at.1);
+        if id != d.screen && (near.is_none() || d.alt || down(VK_MENU)) {
+            d.screen = id;
         }
         self.drag_display(d.screen);
         let s = self.screen(d.screen);
-        let work = s.and_then(|s| wins::work_area(&s.m, self.st.cfg.bar.edge == Edge::Top, s.band_height()));
-        let landing = s.zip(work).filter(|_| !down(VK_SHIFT)).and_then(|(s, r)| d.tile.target(&s.m, r, near.unwrap_or(at)));
+        let m = s.map(|s| s.m.clone()).or_else(|| util::monitors().into_iter().find(|m| m.id == d.screen));
+        let work = m.as_ref().and_then(|m| wins::work_area(m, self.st.cfg.bar.edge == Edge::Top, s.map_or(0, |s| s.band_height())));
+        let landing = m.as_ref().zip(work).filter(|_| !down(VK_SHIFT)).and_then(|(m, r)| d.tile.target(m, r, seam(m, at).unwrap_or(at)));
         let active = if d.owned && !native && (d.alt || down(VK_MENU)) && !down(VK_SHIFT) {
             d.alt = true;
-            s.zip(work).map(|(s, work)| (s.m.clone(), work))
+            m.clone().zip(work)
         } else {
             None
         };
@@ -583,6 +603,7 @@ impl App {
                 } else if let Some(a) = d.adaptive.take() {
                     self.snap_sizes.save(w, d.restore);
                     if let Some(plan) = &a.plan {
+                        self.remember_slots(a.monitor, plan.slots.clone());
                         for &i in &plan.order {
                             let t = a.tiles[i];
                             self.snap_sizes.save(t.window, (t.original.w, t.original.h));
@@ -616,6 +637,9 @@ impl App {
                 motion.reduced |= !self.st.cfg.bar.spring_snap;
                 if Glide::place(&mut self.glides, w, current, goal, motion, now) {
                     if landing.is_some() {
+                        if let (Some(m), Some(work), Some(z)) = (m.as_ref(), work, landing.and_then(|l| l.zone)) {
+                            self.remember_snap(m, work, z);
+                        }
                         self.snap_sizes.save(w, d.restore);
                     } else {
                         self.snap_sizes.forget(w.h);
@@ -807,6 +831,47 @@ mod tests {
             let threshold = (scale * 32.).round() as i32;
             assert_eq!(seam(&simulated, (-1350 - threshold, 300)), Some((-1350, 300)));
             assert!(seam(&simulated, (-1351 - threshold, 300)).is_none());
+        }
+        for side in util::monitors().into_iter().filter(|s| !s.primary) {
+            let area = wins::work_area(&side, false, 0).unwrap();
+            let (x, y) = (side.x + side.w / 2, side.y + 1);
+            assert_eq!(util::monitor_at(x, y), side.id);
+            let first = batch[0].0;
+            let second = batch[1].0;
+            let landing = first.target(&side, area, (x, y)).unwrap();
+            let travel = |targets: &[(Tile, Rect)]| {
+                let mut active = Vec::new();
+                for (t, goal) in targets {
+                    let (w, from) = t.window.current().unwrap();
+                    Glide::place(&mut active, w, from, *goal, Motion::default(), Instant::now());
+                }
+                let start = Instant::now();
+                loop {
+                    let now = Instant::now();
+                    active.retain_mut(|g| g.advance(now, false));
+                    if active.is_empty() && targets.iter().all(|(t, r)| t.window.current().is_some_and(|(_, a)| a == *r)) {
+                        break;
+                    }
+                    assert!(start.elapsed() < Duration::from_secs(2), "cross-display glide missed: {:?}", targets.iter().map(|(t, r)| (t.window.current(), r)).collect::<Vec<_>>());
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+            };
+            let other = second.target(&side, area, (side.x + side.w - 1, side.y + side.h - 1)).unwrap();
+            travel(&[(first, first.destination(landing.seen).unwrap()), (second, second.destination(other.seen).unwrap())]);
+            assert_eq!(first.window.current().unwrap().0.monitor(), side.id);
+            travel(&[(first, first.original)]);
+            let local: Vec<_> = list(2).into_iter().filter(|w| w.pid == pid).collect();
+            let a = Adaptive::begin(&local, &side, Some(first));
+            assert_eq!(a.tiles.len(), 2);
+            let plan = Plan::new(&a.tiles, area, (8. * side.scale).round(), Tiling::Desk, Some((area.cx(), area.y + 5.))).unwrap();
+            assert_eq!(plan.slots.len(), 2);
+            travel(&plan.targets(&a.tiles));
+            let windows: Vec<_> = a.tiles.iter().map(|t| Tile::capture(t.window.h, side.id, side.scale).unwrap()).collect();
+            let key = if side.h > side.w { VK_DOWN } else { VK_RIGHT };
+            let goal = arrows::next(&plan.slots, windows[0].visible(), key, windows[0].minimum()).unwrap();
+            travel(&[(windows[0], windows[0].destination(goal).unwrap()), (windows[1], windows[1].destination(windows[0].visible()).unwrap())]);
+            println!("Native snap, Alt layout and directional swap passed at {},{} {}x{}", side.x, side.y, side.w, side.h);
+            travel(&[(first, first.original), (second, second.original)]);
         }
         wins::close(batch[1].0.window.h);
         let one = layout(&list(1), work);

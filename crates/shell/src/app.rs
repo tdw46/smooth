@@ -70,6 +70,7 @@ pub enum Tick {
     Recall,
     Glide,
     TitleDrag,
+    SnapRestore,
     ApplyLayout,
     /// Icons of what is being started hop again.
     Hop,
@@ -200,6 +201,8 @@ pub struct App {
     pub snap_sizes: crate::arrange::Sizes,
     pub pulling: Option<crate::arrange::Pull>,
     pub pending_layout: Option<crate::arrange::Adaptive>,
+    pub zones: crate::arrange::Zones,
+    pub arrow_restore: Option<crate::arrange::ArrowRestore>,
     pub focus_order: Vec<(isize, u32)>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -325,6 +328,8 @@ impl App {
             snap_sizes: Default::default(),
             pulling: None,
             pending_layout: None,
+            zones: Default::default(),
+            arrow_restore: None,
             focus_order: Vec::new(),
             focus_tray: false,
             focus: None,
@@ -682,6 +687,7 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::TitleDrag => self.title_drag(),
+            Tick::SnapRestore => self.restored_arrow(),
             Tick::Shelf => self.shelf_frame(),
             Tick::Session => self.record_session(),
             Tick::Recall => self.recall_step(),
@@ -1400,7 +1406,7 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            now.iter().eq(self.screens.iter().filter(|s| !s.overview_only).map(|s| &s.m)) && self.screens.iter().filter(|s| s.overview_only).all(|s| util::monitors().contains(&s.m))
         };
         if same {
             if self.gfx.recover() {
@@ -1422,6 +1428,8 @@ impl App {
     }
     pub fn start_over(&mut self) {
         self.cancel_recall();
+        self.zones = Default::default();
+        keys::layouts(Vec::new());
         self.stop_drag();
         self.glides.clear();
         self.cancel(Tick::Glide);
@@ -1485,12 +1493,14 @@ impl App {
         keys::ALT_TAB.store(alt_tab, Relaxed);
         let overview = on && g.mission_control && !self.st.mission.data.desktops.is_empty();
         keys::OVERVIEW.store(overview, Relaxed);
+        let layouts = on && !self.run.hands_off && !self.zones.is_empty();
+        keys::layouts(if layouts { self.zones.keys().copied().collect() } else { vec![] });
         keys::VOLUME.store(on && media, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || overview || on && (start || media || clips) {
+        if layouts || win_only || alt_tab || overview || on && (start || media || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();

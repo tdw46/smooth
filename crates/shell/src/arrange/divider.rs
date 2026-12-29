@@ -185,6 +185,17 @@ impl Divider {
         self.frames.extend(self.tiles.iter().map(|m| (m.tile.window.h, resized(m.tile.visible(), m.sides, delta))));
     }
 
+    pub fn changes(&self, at: (i32, i32)) -> Vec<(Rect, Rect)> {
+        let pos = [at.0 as f32, at.1 as f32];
+        let delta = std::array::from_fn(|i| self.axes[i].as_ref().map_or(0., |a| (pos[i] - a.origin).clamp(a.low, a.high)));
+        self.tiles
+            .iter()
+            .map(|m| {
+                let r = m.tile.visible();
+                (r, resized(r, m.sides, delta))
+            })
+            .collect()
+    }
     pub fn advance(&mut self, at: (i32, i32), now: Instant, motion: Motion, released: bool) -> bool {
         let pos = [at.0 as f32, at.1 as f32];
         let to: [f32; 2] = std::array::from_fn(|i| self.axes[i].as_ref().map_or(0., |a| (pos[i] - a.origin).clamp(a.low, a.high)));
