@@ -39,6 +39,9 @@ fn agenda_height(st: &State) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.music.tab.is_some() {
+        return (482.0f32.min(ctx.w - 24.), 552.0f32.min(ctx.h - 50.));
+    }
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
@@ -57,6 +60,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui) {
+    if ui.st.music.tab.is_some() {
+        return super::music::draw(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -141,7 +147,7 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+pub(super) fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
@@ -162,9 +168,13 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
-    if t.sources > 1 {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+    if st.music.tab.is_none() {
+        use crate::music::{Action, Tab};
+        for (g, label, tab) in [(g::CAST, "Players", Tab::Players), (g::TEXT, "Synced lyrics", Tab::Lyrics)] {
+            ui.icon_button(top.cut_right(32.).center(30., 30.), g, label, Act::Music(Action::Show(Some(tab))));
+        }
+    } else {
+        ui.out.wave = Some((top.cut_right(34.).center(26., 20.), tint));
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
@@ -285,6 +295,9 @@ pub fn ago(st: &State, utc: i64) -> String {
 }
 
 pub fn body(ui: &mut Ui) {
+    if ui.st.music.tab.is_some() {
+        return super::music::body(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let Some(t) = tab(st) else { return };
     let mut a = ui.p.area();

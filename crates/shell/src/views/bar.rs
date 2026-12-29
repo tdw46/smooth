@@ -763,14 +763,24 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
-            f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
-            f.gap(12.0);
-            f.add(130., |ui, r| pill_slider(ui, r, v, c.accent, tr("Volume"), Slide::Volume));
-            f.gap(12.0);
-            f.sized(&percent(v), "100%", 13.0, 600, c.text);
-            f.gap(16.0);
+            if let Some((key, id, v)) = &st.music.app_volume {
+                f.gap(12.);
+                f.add(24., |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(24., 24.)));
+                f.gap(12.);
+                f.add(130., |ui, r| pill_slider(ui, r, *v, c.accent, "App volume", Slide::App(key.clone())));
+                f.gap(12.);
+                f.sized(&percent(*v), "100%", 13., 600, c.text);
+                f.gap(16.);
+            } else {
+                let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+                f.gap(16.0);
+                f.icon(volume_glyph(st), 16.0, c.text);
+                f.gap(12.0);
+                f.add(130., |ui, r| pill_slider(ui, r, v, c.accent, tr("Volume"), Slide::Volume));
+                f.gap(12.0);
+                f.sized(&percent(v), "100%", 13.0, 600, c.text);
+                f.gap(16.0);
+            }
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;

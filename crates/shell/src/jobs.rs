@@ -26,6 +26,7 @@ pub enum Msg {
     DesktopBackgrounds(crate::desktops::Backgrounds),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
+    Lyrics(u64, Result<Vec<crate::lyrics::Line>, &'static str>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),

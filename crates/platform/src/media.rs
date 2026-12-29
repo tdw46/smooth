@@ -14,6 +14,8 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 
 #[derive(Clone, Debug)]
 pub struct Track {
+    pub key: u64,
+    pub rate: f64,
     pub app: String,
     pub title: String,
     pub artist: String,
@@ -31,7 +33,7 @@ pub struct Track {
 }
 impl Track {
     pub fn now(&self) -> f64 {
-        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() * self.rate } else { 0.0 };
         if self.duration > 0.0 {
             p.min(self.duration)
         } else {
@@ -46,9 +48,11 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
+            && self.key == o.key
+            && self.rate == o.rate
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
-            && (self.now() - o.now()).abs() < 1.5
+            && (self.now() - o.now()).abs() < 0.30
     }
 }
 
@@ -63,9 +67,10 @@ pub enum Cmd {
     Toggle,
     Next,
     Prev,
-    Seek(f64),
+    Seek(u64, f64),
+    Current(u64, Button),
     /// Follow the next app that has something to play.
-    Other,
+    Select(u64),
     Players,
     Preview(u64, Button),
 }
@@ -120,8 +125,7 @@ impl Transport {
         })
     }
 
-    fn press(&self, button: Button) -> Result<()> {
-        let s = &self.session;
+    fn press(s: &Session, button: Button) -> Result<()> {
         let info = s.GetPlaybackInfo()?;
         let c = info.Controls()?;
         let playing = info.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
@@ -197,7 +201,7 @@ impl Drop for Watch {
     }
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
+fn read(s: &Session, key: u64, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
@@ -207,13 +211,16 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
+    let rate = i.PlaybackRate().and_then(|r| r.Value()).unwrap_or(1.).clamp(0.05, 8.);
     Ok(Track {
+        key,
+        rate,
         app: s.SourceAppUserModelId()?.to_string(),
         title: song.0.clone(),
         artist: song.1.clone(),
         cover: song.2.clone(),
         playing,
-        position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
+        position: ((t.Position()?.Duration - t.StartTime()?.Duration) as f64 / TICKS + age * rate).max(0.0),
         duration: end.max(0.0),
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
@@ -239,13 +246,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             Ok(())
         }));
         let mut watch: Option<Watch> = None;
-        let mut picked: Option<String> = None;
+        let mut picked: Option<Session> = None;
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
         let mut players = Vec::new();
         let mut sequence = 0;
+        let mut current_key = 0;
         let mut all: Vec<Session> = vec![];
         loop {
             if cmd == Cmd::Sessions {
@@ -261,7 +269,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             }
             if let Cmd::Preview(key, button) = cmd {
                 if let Some(p) = transports.iter().find(|p| p.key == key) {
-                    let _ = p.press(button);
+                    let _ = Transport::press(&p.session, button);
                 }
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Players) {
@@ -271,15 +279,36 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     post_players(players.clone());
                 }
             }
-            let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
-                picked = Some(name(&all[(at + 1) % all.len()]));
+            if let Cmd::Select(key) = cmd {
+                let Some(p) = transports.iter().find(|p| p.key == key) else {
+                    cmd = Cmd::Changed;
+                    continue;
+                };
+                picked = Some(p.session.clone());
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
-                let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
+            if matches!(cmd, Cmd::Sessions | Cmd::Select(_)) || watch.is_none() {
+                if picked.as_ref().is_some_and(|p| !all.contains(p)) {
+                    picked = None;
+                }
+                let chosen = picked.clone().or_else(|| m.GetCurrentSession().ok()).or_else(|| all.first().cloned());
+                current_key = chosen
+                    .as_ref()
+                    .and_then(|s| {
+                        if let Some(p) = transports.iter().find(|p| p.session == *s) {
+                            return Some(p.key);
+                        }
+                        let id = s.SourceAppUserModelId().ok()?.to_string();
+                        let mut matches = transports.iter().filter(|p| p.app == id);
+                        let key = matches.next()?.key;
+                        matches.next().is_none().then_some(key)
+                    })
+                    .unwrap_or_else(|| {
+                        sequence += 1;
+                        sequence
+                    });
+                let same = matches!((&watch,&chosen),(Some(w),Some(c)) if w.session==*c);
                 if !same {
+                    song = Default::default();
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     cmd = Cmd::Song;
                 }
@@ -290,7 +319,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
-                    Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Cmd::Current(key, button) if key == current_key => Transport::press(s, button),
+                    Cmd::Seek(key, t) if key == current_key => {
+                        s.GetTimelineProperties().and_then(|line| line.StartTime()).and_then(|start| s.TryChangePlaybackPositionAsync(start.Duration + (t * TICKS) as i64)).map(|_| ())
+                    }
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
@@ -308,7 +340,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| read(&w.session, current_key, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);

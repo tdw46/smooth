@@ -170,6 +170,7 @@ pub enum Claude {
 pub enum Act {
     Defaults(crate::features::Action),
     Calculate(crate::calculator::Action),
+    Music(crate::music::Action),
     Desktop(u128),
     MissionWindow(isize, u32),
     NameDesktop(u128),
@@ -404,6 +405,7 @@ pub struct State {
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
+    pub music: crate::music::Music,
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
@@ -509,6 +511,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            music: Default::default(),
             players: vec![],
             cover: None,
             levels: Default::default(),

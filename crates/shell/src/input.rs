@@ -479,7 +479,7 @@ impl App {
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
-                self.st.volume_held = slot == Slot::Bar(Island::Pill) && *s == Slide::Volume;
+                self.st.volume_held = slot == Slot::Bar(Island::Pill) && matches!(s, Slide::Volume | Slide::App(_));
                 let thick = spot.r.h > 26.0;
                 self.slide(s, r, thick, x);
                 Grab::Slide(s.clone(), r, thick)
@@ -662,8 +662,14 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::App(exe) => {
-                for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
+                if let Some((key, _, volume)) = &mut self.st.music.app_volume {
+                    if key == exe {
+                        *volume = v;
+                    }
+                }
+                for x in self.st.sound.sessions.iter_mut().filter(|x| x.id == *exe) {
                     x.volume = v;
+                    x.muted = false;
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
@@ -692,12 +698,14 @@ impl App {
         }
     }
     fn slide_end(&mut self, s: &Slide) {
-        if *s == Slide::Volume && std::mem::take(&mut self.st.volume_held) {
+        if matches!(s, Slide::Volume | Slide::App(_)) && std::mem::take(&mut self.st.volume_held) {
+            let app = self.st.music.app_volume.take();
             self.volume_shown();
+            self.st.music.app_volume = app;
         }
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
-            let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+            let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.key, t.position));
         }
     }
 
@@ -747,7 +755,18 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let act = place.and_then(|p| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone());
+        match act {
+            Some(Act::App(id)) if slot == Slot::Bar(Island::Apps) => return self.wheel_app(id, self.screens[n].m.id, delta),
+            Some(Act::Slide(Slide::App(id))) | Some(Act::MuteApp(id, _)) => {
+                if let Some(s) = self.st.sound.sessions.iter().find(|s| s.id == id) {
+                    self.slide_to(&Slide::App(id), (s.volume + delta as f32 / 6000.).clamp(0., 1.));
+                }
+                return;
+            }
+            _ => {}
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -777,6 +796,7 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
+        self.st.music.app_volume = None;
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }
@@ -1002,6 +1022,9 @@ impl App {
                     _ => {}
                 }
             }
+        }
+        if k == VK_ESCAPE && !menu && self.panel() == Some(&What::Home) && self.st.music.tab.is_some() {
+            return self.music_action(crate::music::Action::Show(None));
         }
         let start = self.panel() == Some(&What::Start);
         let searching = start && !self.st.pad.open && !self.st.draft(Field::Search).trim().is_empty();

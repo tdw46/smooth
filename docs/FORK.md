@@ -6,6 +6,7 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| [Music and volume](REFRACT-PLAN.md#music-and-volume) | feature/music-volume on 9146cb3 | Choose players independently, scroll dock volume, check duplicate sessions and opt-in timed lines |
 | [Search and calculator](REFRACT-PLAN.md#search-and-calculator) | feature/search-calculator on 6fb3a06 for the shared shell and glass panel | Filter and page, check percentage changes, repeat, copy, reuse and clear, and return to the query |
 | [Features](REFRACT-PLAN.md#features) | feature/bar-panels on 385a92c for the existing shell, window controls and switcher | Check hidden pill fallback, multi-display reordering and Review, Apply and Undo in both shell modes |
 | [Alt+Tab layouts](REFRACT-PLAN.md#alttab-layouts) | feature/switcher-search on aefb397 for the existing switcher springs, glass and close handling | Cycle all six with F6, filter, check reduced motion and native handoff |

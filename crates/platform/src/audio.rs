@@ -20,6 +20,7 @@ pub struct Device {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
+    pub id: String,
     /// Program path, or empty for system sounds.
     pub exe: String,
     pub volume: f32,
@@ -38,6 +39,7 @@ pub struct Sound {
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
+    Inspect,
     Volume(f32),
     /// Change by hundredths.
     Step(i32),
@@ -168,11 +170,11 @@ fn sessions(d: &IMMDevice) -> Vec<Session> {
     let mut out: Vec<Session> = vec![];
     for (c, v, exe) in controls(d).unwrap_or_default() {
         unsafe {
-            let s = Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) };
-            match out.iter_mut().find(|o| o.exe == s.exe) {
-                Some(o) => o.playing |= s.playing,
-                None => out.push(s),
+            let Ok(id) = c.GetSessionInstanceIdentifier().map(take) else { continue };
+            if id.is_empty() {
+                continue;
             }
+            out.push(Session { id, exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) });
         }
     }
     out.sort_by_key(|s| (s.exe.is_empty(), !s.playing, s.exe.to_lowercase()));
@@ -269,14 +271,14 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
-                    Cmd::Session(exe, x) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                    Cmd::Session(id, x) => {
+                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.0.GetSessionInstanceIdentifier().map(take).is_ok_and(|v| v == *id)) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
-                    Cmd::SessionMute(exe, m) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                    Cmd::SessionMute(id, m) => {
+                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.0.GetSessionInstanceIdentifier().map(take).is_ok_and(|v| v == *id)) {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
                     }
@@ -299,11 +301,11 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
-                if watch {
+                if watch || matches!(next, Cmd::Inspect | Cmd::Session(..) | Cmd::SessionMute(..)) {
                     now.sessions = sessions(d);
                 }
             }
-            if now != last {
+            if now != last || matches!(next, Cmd::Inspect) {
                 last = now.clone();
                 post(now);
             }
@@ -575,7 +577,7 @@ mod tests {
     }
     #[test]
     fn the_player_decides_which_output() {
-        let s = |exe: &str, playing| Session { exe: exe.into(), volume: 1.0, muted: false, playing };
+        let s = |exe: &str, playing| Session { id: exe.into(), exe: exe.into(), volume: 1.0, muted: false, playing };
         let spotify = [s(r"C:\Apps\Spotify\Spotify.exe", true)];
         let game = [s(r"C:\Games\game.exe", true)];
         let app = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify";
