@@ -17,7 +17,7 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
-fn page(p: Page) -> (char, &'static str) {
+pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Features => (g::FOCUS, "Features"),
@@ -531,6 +531,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
+            l.note("Press Ctrl+K in Start for the calculator. Enter copies the answer. The last 32 calculations stay in memory until cleared or Smooth exits.");
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
         Page::Alerts => {

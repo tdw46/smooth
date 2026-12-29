@@ -1,4 +1,5 @@
 //! What typing in Start finds.
+use crate::calculator::{Action, Scope};
 use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::tr;
@@ -94,6 +95,38 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+pub fn math_query(q: &str) -> bool {
+    let s = q.trim();
+    let allowed = s.split(|c: char| !c.is_ascii_alphabetic()).all(|word| matches!(word, "" | "pi" | "e" | "of" | "z" | "sqrt" | "sin" | "cos" | "tan" | "log" | "ln" | "abs" | "round"));
+    allowed
+        && s.chars().any(|c| c.is_ascii_digit())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || "+-−*×÷/^%()=.,π".contains(c))
+        && s.contains(['+', '-', '−', '*', '×', '÷', '/', '^', '%', '(', ')', '='])
+}
+
+fn settings(v: &mut Vec<Hit>, q: &str) {
+    for (name, url, glyph) in PAGES {
+        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
+        }
+    }
+    for &page in &Page::ALL {
+        let (glyph, name) = crate::views::settings::page(page);
+        let aliases = match page {
+            Page::Look => "theme liquid glass tint blur",
+            Page::Bar => "taskbar dock islands position",
+            Page::Features => "mission control snapping tiling",
+            Page::Keys => "alt tab switcher keyboard",
+            Page::Spaces => "virtual desktops",
+            Page::Search => "calculator keypad",
+            _ => "",
+        };
+        if let Some(s) = search::score(q, name).max(search::score(q, &format!("Smooth {name} {aliases}")).map(|s| s - 90)) {
+            v.push(hit(name, "Smooth settings", IconRef::Glyph(glyph), tr("Settings"), Act::Open(What::Settings(page)), s - 35));
+        }
+    }
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -101,16 +134,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
-    if let Some(x) = calc::eval(q, smooth_platform::util::decimal_comma()) {
-        let s = calc::show(x);
-        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
+    if st.pad.open || st.pad.scope == Scope::Files {
+        return v;
     }
-    let words: Vec<&str> = q.split_whitespace().collect();
-    if let Some(s) = quickadd::timer(q) {
-        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
-    }
-    if let Some((name, url)) = search::shortcut(q) {
-        v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
+    if st.pad.scope == Scope::Settings {
+        settings(&mut v, q);
+        sort(&mut v);
+        return v;
     }
     for a in &st.apps {
         if let Some(s) = search::score(q, &a.name) {
@@ -118,6 +148,26 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
         }
+    }
+    if st.pad.scope == Scope::Apps {
+        sort(&mut v);
+        return v;
+    }
+    let comma = smooth_platform::util::decimal_comma();
+    if let Some(x) = calc::eval(q, comma) {
+        let s = calc::show(x);
+        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Calculate(Action::Enter), 1200));
+    } else if let Some(err) = math_query(q).then(|| calc::calculate(q, comma).err()).flatten() {
+        v.push(hit(err, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Calculate(Action::Open), 1100));
+    } else if matches!(q.to_ascii_lowercase().as_str(), "calc" | "calculator" | "=") {
+        v.push(hit("Calculator", "Smooth", IconRef::Glyph(g::CALC), tr("Command"), Act::Calculate(Action::Open), 1150));
+    }
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if let Some(s) = quickadd::timer(q) {
+        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
+    }
+    if let Some((name, url)) = search::shortcut(q) {
+        v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     let commands: [(&'static str, char, Act); 13] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
@@ -142,11 +192,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
-    for (name, url, glyph) in PAGES {
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
-        }
-    }
+    settings(&mut v, q);
     for w in &st.wins {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score(q, &w.title).filter(|s| *s > 100) {
@@ -169,7 +215,7 @@ pub fn sort(v: &mut [Hit]) {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
+    if st.pad.wants_files() && !query.trim().is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
         sort(&mut v);
     }
@@ -191,6 +237,10 @@ mod tests {
         let first = |q: &str| results(&st, q)[0].title.clone();
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
+        assert!(matches!(results(&st, "15% of 60")[0].act, Act::Calculate(Action::Enter)));
+        assert!(matches!(results(&st, "1/0")[0].act, Act::Calculate(Action::Open)));
+        assert!(matches!(results(&st, "liquid glass")[0].act, Act::Open(What::Settings(Page::Look))));
+        assert!(!math_query("7-zip"));
         assert_eq!(first("timer 10"), "Timer 10m");
         assert_eq!(first("таймер 10"), "Timer 10m");
         assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
@@ -248,6 +298,21 @@ mod tests {
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    }
+    #[test]
+    fn scopes_exclude_unrelated_results_and_keep_file_hits() {
+        let mut st = state();
+        st.pad.scope = Scope::Apps;
+        assert_eq!(results(&st, "notep").len(), 1);
+        assert!(results(&st, "2+2").is_empty());
+        st.pad.scope = Scope::Settings;
+        assert!(results(&st, "display").iter().all(|h| h.kind == tr("Settings")));
+        assert!(results(&st, "display").iter().any(|h| h.title == "Display"));
+        st.pad.scope = Scope::Files;
+        let files = [file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: "notes.txt".into(), folder: false })];
+        assert_eq!(refresh(&st, "no", &files).len(), 1);
+        st.pad.open = true;
+        assert!(refresh(&st, "no", &files).is_empty());
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

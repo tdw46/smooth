@@ -44,6 +44,7 @@ impl App {
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Defaults(action) => self.feature_defaults(action),
+            Act::Calculate(action) => self.calculate(action),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {

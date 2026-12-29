@@ -1920,6 +1920,54 @@ mod tests {
         overlay.refresh(&st, motion, &show(What::Start), u32::MAX).unwrap();
         assert!(overlay.island(Island::Pill).is_none());
         assert!(overlay.pop.is_some());
+        use crate::{calculator::Action, state::Field};
+        use smooth_core::edit::TextBox;
+        st.cfg.look.island_liquid = true;
+        st.cfg.bar.pill = true;
+        st.field = Some(Field::Search);
+        overlay.restyle(&st, motion, false, None).unwrap();
+        for floating in [false, true] {
+            st.cfg.bar.floating_panels = floating;
+            for motion in [motion, Motion { reduced: true, ..motion }] {
+                st.pad.reset();
+                let q = "120+25%";
+                st.drafts.insert(Field::Search, TextBox::new(q));
+                st.results = crate::search::results(&st, q);
+                st.selected = 0;
+                overlay.refresh(&st, motion, &show(What::Start), u32::MAX).unwrap();
+                let start = |o: &Overlay| {
+                    if floating {
+                        Slot::Pop
+                    } else {
+                        assert!(o.island(Island::Pill).is_some());
+                        Slot::Bar(Island::Pill)
+                    }
+                };
+                let slot = start(&overlay);
+                let search = overlay.surface(slot).unwrap();
+                assert!(search.glass.has_optics());
+                assert!(search.page.out.spots.iter().any(|s| matches!(s.act, Act::Calculate(Action::Enter))));
+                st.pad.open = true;
+                st.pad.changed(q, false);
+                let mut t = TextBox::new(q);
+                assert_eq!(st.pad.accept(&mut t, false, false).as_deref(), Some("150"));
+                st.drafts.insert(Field::Search, t);
+                overlay.refresh(&st, motion, &show(What::Start), u32::MAX).unwrap();
+                let pad = overlay.surface(slot).unwrap();
+                assert!(pad.glass.has_optics());
+                let page = &pad.page;
+                let keys = page.out.spots.iter().filter(|s| matches!(s.act, Act::Calculate(Action::Insert(_) | Action::Reset | Action::Erase | Action::Equals | Action::Use(_)))).collect::<Vec<_>>();
+                assert_eq!(keys.len(), 25);
+                for key in keys {
+                    let at = page.hit(key.r.cx(), key.r.cy()).unwrap();
+                    assert_eq!(page.spot(at).unwrap().label, key.label);
+                }
+                let history = page.out.body.unwrap().0;
+                let at = page.hit(history.x + 32., history.y + 24.).unwrap();
+                assert!(matches!(page.spot(at).unwrap().act, Act::Calculate(Action::Use(0))));
+            }
+        }
+        st.pad.reset();
         st.cfg.bar.enabled = false;
         overlay.refresh(&st, motion, &show(What::Settings(crate::state::Page::Features)), u32::MAX).unwrap();
         assert!(overlay.bar.is_empty());

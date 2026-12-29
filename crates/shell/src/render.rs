@@ -169,6 +169,42 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "calculator" | "calculator-error" | "calculator-empty" => {
+            st.pad.open = true;
+            let mut t = TextBox::default();
+            if name != "calculator-empty" {
+                for q in ["(48 + 16) × 3", "15% of 240", "1920 ÷ 1080", "√(144) + 8", "320 − 15%", "125 × 4"] {
+                    t.set(&q.replace('√', "sqrt"));
+                    st.pad.changed(&t.text, false);
+                    st.pad.accept(&mut t, false, false);
+                }
+                t.set(if name == "calculator-error" { "48 ÷ 0" } else { "1,280 + 15%" });
+                st.pad.changed(&t.text, false);
+            }
+            st.drafts.insert(Field::Search, t);
+            st.field = Some(Field::Search);
+            What::Start
+        }
+        "search-math" | "search-settings" | "search-apps" | "search-files" => {
+            use crate::calculator::Scope;
+            let (scope, q) = match name {
+                "search-settings" => (Scope::Settings, "s"),
+                "search-apps" => (Scope::Apps, "e"),
+                "search-files" => (Scope::Files, "studio"),
+                _ => (Scope::All, "(240 + 80) × 1.15"),
+            };
+            st.pad.scope = scope;
+            st.selected = 0;
+            st.field = Some(Field::Search);
+            st.drafts.insert(Field::Search, TextBox::new(q));
+            st.results = crate::search::results(st, q);
+            if scope == Scope::Files {
+                for name in ["Studio", "Studio notes.txt", "Studio budget.xlsx", "Studio reference.png"] {
+                    st.results.push(crate::search::file_hit(&smooth_platform::files::Hit { name: name.into(), path: format!(r"C:\Projects\{name}"), folder: name == "Studio" }));
+                }
+            }
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

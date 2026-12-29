@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod app_motion;
 mod arrange;
+mod calculator;
 mod clips;
 mod desktops;
 mod drop;
