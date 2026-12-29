@@ -74,6 +74,7 @@ pub enum Pressed {
     Shelf(crate::shelf::Action),
     Window(isize, u32),
     Desktop(u128),
+    Lyric(u64, u64),
     Rename(u128),
     Remove(u128, bool),
     Label(String),
@@ -82,6 +83,7 @@ pub enum Pressed {
 impl Pressed {
     fn new(act: &Act, label: &str) -> Self {
         match act {
+            Act::Music(crate::music::Action::Seek(key, ms)) => Self::Lyric(*key, *ms),
             Act::Shelf(cmd) => Self::Shelf(*cmd),
             Act::MissionWindow(h, pid) => Self::Window(*h, *pid),
             Act::Desktop(id) => Self::Desktop(*id),
@@ -683,8 +685,8 @@ impl App {
             }
             Slide::Seek => {
                 self.st.music.browse = None;
-                if let Some(t) = &mut self.st.track {
-                    (t.position, t.at) = (t.duration * v as f64, Instant::now());
+                if let Some(t) = self.st.track.as_ref().filter(|t| t.can_seek) {
+                    self.st.music.scrub = Some(t.duration * v as f64);
                     self.dirty |= topic::MEDIA;
                 }
             }
@@ -705,8 +707,13 @@ impl App {
             self.st.music.app_volume = app;
         }
         // A song is moved once, when the finger lifts.
-        if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
-            let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.key, t.position));
+        if matches!(s, Slide::Seek) {
+            if let (Some(t), Some(seconds)) = (&self.st.track, self.st.music.scrub.take()) {
+                if let Some(cmd) = self.st.music.request_seek(t, t.key, seconds) {
+                    let _ = self.to.media.send(cmd);
+                }
+            }
+            self.dirty |= topic::MEDIA;
         }
     }
 

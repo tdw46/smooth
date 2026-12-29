@@ -34,12 +34,24 @@ pub struct Music {
     pub line: Option<Animated>,
     pub art: Option<Animated>,
     pub browse: Option<f32>,
+    pub scrub: Option<f64>,
     pub generation: u64,
     pub loading: bool,
     pub wheel: Option<(String, isize, i32, Instant)>,
     pub app_volume: Option<(String, String, f32)>,
 }
 impl Music {
+    pub fn position(&self, t: &media::Track) -> f64 {
+        self.scrub.unwrap_or_else(|| t.now())
+    }
+    pub fn request_seek(&mut self, t: &media::Track, key: u64, seconds: f64) -> Option<media::Cmd> {
+        self.scrub = None;
+        if !t.can_seek || t.key != key || !seconds.is_finite() || t.duration <= 0. {
+            return None;
+        }
+        self.browse = None;
+        Some(media::Cmd::Seek(key, seconds.clamp(0., t.duration)))
+    }
     fn browse_lines(&mut self, delta: i32, now: f64) {
         if let Some(Ok(rows)) = &self.lyrics {
             let from = self.browse.unwrap_or_else(|| lyrics::index(rows, now).unwrap_or(0) as f32);
@@ -106,11 +118,8 @@ impl App {
                 let _ = self.to.media.send(media::Cmd::Select(key));
             }
             Action::Seek(key, ms) => {
-                if let Some(t) = self.st.track.as_mut().filter(|t| t.key == key && t.can_seek) {
-                    self.st.music.browse = None;
-                    t.position = (ms as f64 / 1000.).min(t.duration);
-                    t.at = Instant::now();
-                    let _ = self.to.media.send(media::Cmd::Seek(key, t.position));
+                if let Some(cmd) = self.st.track.as_ref().and_then(|t| self.st.music.request_seek(t, key, ms as f64 / 1000.)) {
+                    let _ = self.to.media.send(cmd);
                 }
             }
         }
@@ -131,7 +140,7 @@ impl App {
         let music = &mut self.st.music;
         if let Some(Ok(rows)) = &music.lyrics {
             let at = Instant::now();
-            let now = t.now();
+            let now = music.position(t);
             let live = lyrics::index(rows, now).map_or(-1., |i| i as f32);
             let pos = music.browse.unwrap_or(live);
             let line = music.line.get_or_insert_with(|| Animated::new(pos));
@@ -213,6 +222,39 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lyric_and_slider_targets_leave_the_clock_to_the_player() {
+        let mut track = media::Track {
+            key: 7,
+            rate: 1.,
+            app: String::new(),
+            title: String::new(),
+            artist: String::new(),
+            cover: None,
+            playing: false,
+            position: 50.,
+            duration: 100.,
+            at: Instant::now(),
+            can_prev: false,
+            can_next: false,
+            can_seek: true,
+            shuffle: None,
+            repeat: None,
+            sources: 1,
+        };
+        let mut music = Music { scrub: Some(80.), browse: Some(5.), ..Default::default() };
+        assert_eq!(music.position(&track), 80.);
+        assert_eq!(music.request_seek(&track, 7, 80.), Some(media::Cmd::Seek(7, 80.)));
+        assert_eq!(music.position(&track), 50.);
+        assert!(music.browse.is_none());
+        assert_eq!(music.request_seek(&track, 7, 12.625), Some(media::Cmd::Seek(7, 12.625)));
+        assert_eq!(track.now(), 50.);
+        assert_eq!(music.request_seek(&track, 7, 110.), Some(media::Cmd::Seek(7, 100.)));
+        assert_eq!(music.request_seek(&track, 8, 10.), None);
+        assert_eq!(music.request_seek(&track, 7, f64::NAN), None);
+        track.can_seek = false;
+        assert_eq!(music.request_seek(&track, 7, 20.), None);
+    }
     #[test]
     fn browsing_does_not_jump_with_playback() {
         let mut music = Music { lyrics: Some(Ok(lyrics::parse("[00:00]one\n[00:03]two\n[00:06]three"))), ..Music::default() };
