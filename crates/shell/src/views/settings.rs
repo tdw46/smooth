@@ -89,6 +89,28 @@ struct List<'u, 'a, 'p> {
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
+    fn switcher_layout(&mut self, current: SwitcherLayout) {
+        let mut a = self.a.cut_top(90.0);
+        if self.dry {
+            return;
+        }
+        let w = a.w / SwitcherLayout::ALL.len() as f32;
+        for &style in SwitcherLayout::ALL {
+            let slot = a.cut_left(w).inset(3., 3.);
+            let active = style == current;
+            let c = self.ui.c;
+            let title = super::switcher::label(style);
+            self.ui.p.fill(slot, ROW_RADIUS, if active { c.accent.alpha(0.17) } else { c.card });
+            if active {
+                self.ui.p.stroke(slot.inset(0.8, 0.8), ROW_RADIUS, 1.6, c.accent);
+            }
+            super::switcher::diagram(self.ui, style, rect(slot.x, slot.y + 8., slot.w, 43.), active);
+            self.ui.center(title, rect(slot.x, slot.bottom() - 30., slot.w, 24.), 12., if active { 600 } else { 400 }, c.text);
+            let spot = self.ui.spot(slot, title, ROW_RADIUS, Act::Set(Rc::new(move |c| c.general.switcher_layout = style)));
+            spot.role = Role::Radio(active);
+            spot.detail = "Alt+Tab".into();
+        }
+    }
     fn section(&mut self, s: &str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
@@ -376,6 +398,10 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Win+Tab", "Mission Control", cfg.general.mission_control, |c| c.general.mission_control ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+            if cfg.general.alt_tab {
+                l.switcher_layout(cfg.general.switcher_layout);
+                l.note("Press F6 while holding Alt in the switcher to change layouts. Turn off Alt+Tab to use Windows.");
+            }
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
                 "Win+V",

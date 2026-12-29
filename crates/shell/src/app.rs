@@ -1583,7 +1583,11 @@ impl App {
         if !self.switch_all.is_empty() {
             let selected = st.switch.get(st.selected).copied();
             self.switch_all.retain(|h| st.owner.contains_key(h));
+            let previous = st.switch.len();
             st.switch.retain(|h| st.owner.contains_key(h));
+            if previous != st.switch.len() {
+                st.switch_anchor = None;
+            }
             st.selected = selected.and_then(|h| st.switch.iter().position(|w| *w == h)).unwrap_or_else(|| st.selected.min(st.switch.len().saturating_sub(1)));
             if self.switch_all.is_empty() {
                 self.end_switch(true);

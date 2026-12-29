@@ -46,6 +46,14 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name == "switcher" {
+            if let Some(layout) = val("layout") {
+                let Some(style) = smooth_core::config::SwitcherLayout::ALL.iter().find(|style| format!("{style:?}").eq_ignore_ascii_case(layout)) else { std::process::exit(2) };
+                st.cfg.general.switcher_layout = *style;
+            }
+            st.switch_frames = views::mission::example(&st.wins).frames.into_iter().filter(|v| v.2 == 1).map(|(h, r, _)| (h, r)).collect();
+            st.selected = val("selected").and_then(|v| v.parse().ok()).unwrap_or(st.selected).min(st.switch.len().saturating_sub(1));
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -528,7 +536,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             p.fill(r, 0.8, st.pal.accent);
         }
         for (h, r) in &out.thumbs {
-            if *w == What::Overview {
+            if *w == What::Switcher {
+                switch_sample(p, *r, *h);
+            } else if *w == What::Overview {
                 let tint = if *h % 2 == 0 { rgb(0x342647) } else { rgb(0x223954) };
                 let small = r.h < 110.;
                 let radius = if small { 3. } else { 9. };
@@ -562,6 +572,70 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
+fn switch_sample(p: &Painter, r: Rect, h: isize) {
+    let scale = (r.w / 240.).min(r.h / 144.);
+    let r = r.center(240. * scale, 144. * scale);
+    let tile = |x: f32, y: f32, w: f32, h: f32| rect(r.x + x * scale, r.y + y * scale, w * scale, h * scale);
+    let ink = rgb(0xf1f4ff);
+    let tone = match h {
+        1 => 0x252541,
+        21 => 0x292930,
+        41 | 42 => 0x14191e,
+        61 => 0x283c38,
+        62 => 0x4b2e38,
+        _ => 0x34304e,
+    };
+    p.fill_gradient(r, 8. * scale, &[(0., rgb(tone)), (1., rgb(0x11131d))], false);
+    let text = |s: &str, x, y, w, size, color| p.text(s, tile(x, y, w, size * 1.65), Ui::style(size * scale, 500, color, smooth_compose::Align::Left));
+    let fill = |x, y, w, h, c| p.fill(tile(x, y, w, h), 2. * scale, c);
+    for i in 0..3 {
+        p.circle(r.right() - (10. + i as f32 * 8.) * scale, r.y + 8. * scale, 1.7 * scale, ink.alpha(0.5));
+    }
+    match h {
+        1 => {
+            fill(6., 17., 42., 120., ink.alpha(0.05));
+            for i in 0..7 {
+                fill(11., 26. + i as f32 * 12., 31., 3., ink.alpha(0.25));
+            }
+            for (i, color) in [0xdc916c, 0x90d8cb, 0x9787e5, 0x7a93c0, 0xe3aa66, 0xda90b6].into_iter().enumerate() {
+                let (x, y) = (55. + (i % 3) as f32 * 60., 18. + (i / 3) as f32 * 60.);
+                p.fill_gradient(tile(x, y, 55., 48.), 3. * scale, &[(0., rgb(color)), (1., rgb(0x302745))], false);
+                p.circle(r.x + (x + 14.) * scale, r.y + (y + 14.) * scale, 5. * scale, ink.alpha(0.72));
+                fill(x + 12., y + 51., 31., 2., ink.alpha(0.36));
+            }
+        }
+        21 => {
+            text("1,024", 172., 10., 62., 19., ink);
+            for i in 0..24 {
+                fill(7. + (i % 6) as f32 * 38., 46. + (i / 6) as f32 * 23., 35., 20., if i == 23 { rgb(0x83b9ef) } else { ink.alpha(if i < 6 { 0.08 } else { 0.16 }) });
+            }
+        }
+        41 | 42 => {
+            let mint = rgb(0x89e2c5);
+            text(if h == 41 { "$ cargo build" } else { "$ ls projects" }, 12., 15., 200., 9., mint);
+            for (i, name) in ["smooth-core", "smooth-motion", "smooth-compose", "smooth-shell"].iter().enumerate() {
+                let y = 34. + i as f32 * 15.;
+                text(if h == 41 { "Compiling" } else { "Directory" }, 20., y, 64., 8., mint);
+                text(name, 78., y, 120., 8., ink);
+            }
+            fill(12., 109., 5., 10., mint);
+        }
+        _ => {
+            let (title, items) = match h {
+                61 => ("Packing list", ["Passport", "Camera and lenses", "Travel charger", "Boarding passes"]),
+                62 => ("Recipes", ["Lemon tart", "Basil pesto", "Peach salad", "Sourdough"]),
+                _ => ("Ideas for the garden", ["Herb garden", "Window boxes", "Garden lights", "Wildflowers"]),
+            };
+            text(title, 17., 16., 214., 14., ink);
+            for (i, name) in items.iter().enumerate() {
+                let y = 49. + i as f32 * 19.;
+                p.circle(r.x + 22. * scale, r.y + (y + 7.) * scale, 3. * scale, ink.alpha(if i < 2 { 0.85 } else { 0.2 }));
+                text(name, 34., y, 190., 9., ink);
+            }
+        }
+    }
+}
+
 fn dock_frame(gfx: &Rc<Gfx>, st: &State, scale: f32, opening: bool, time: f32) -> Result<(u32, u32, Vec<u8>)> {
     let (w, h) = ((540. * scale) as u32, (276. * scale) as u32);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080. };
