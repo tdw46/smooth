@@ -68,6 +68,11 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" | "--settings" => run(first == "--try", first == "--settings"),
+        "--desktop-wallpaper" => {
+            if args.len() != 2 || !desktops::set_picture(arg(1)) {
+                std::process::exit(2);
+            }
+        }
         "--shell-companion" => {
             let pid = arg(1).parse().unwrap_or(0);
             if !guard::follow_files(pid) {

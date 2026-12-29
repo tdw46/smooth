@@ -120,6 +120,20 @@ impl Model {
     }
 }
 
+pub fn set_picture(path: &str) -> bool {
+    let file = std::path::Path::new(path);
+    if !file.is_absolute() || !file.is_file() {
+        return false;
+    }
+    if !supported() {
+        return wallpaper::set(path);
+    }
+    let Ok(id) = winvd::get_current_desktop().and_then(|d| d.get_id()) else {
+        return false;
+    };
+    winvd::get_desktop(id).set_wallpaper(path).is_ok()
+}
+
 fn assigned_wallpaper(id: u128) -> Option<String> {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
     let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops\{{{:?}}}", GUID::from_u128(id));
@@ -617,6 +631,11 @@ impl App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn reject_invalid_wallpaper_before_contacting_service() {
+        assert!(!set_picture(""));
+        assert!(!set_picture("missing.jpg"));
+    }
     #[test]
     fn desktop_hosts_with_and_without_explorer() {
         assert!(desktop_host(r"C:\Windows\explorer.exe"));
