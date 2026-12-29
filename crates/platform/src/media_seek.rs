@@ -143,7 +143,7 @@ mod tests {
             false
         };
         let moved = check(target);
-        let same = s.TryGetMediaPropertiesAsync()?.join()?.Title()?.to_string() == original.title;
+        let same = s.TryGetMediaPropertiesAsync()?.join()?.Title()? == original.title.as_str();
         let restored = same && check(saved);
         assert!(moved && restored);
         Ok(())
