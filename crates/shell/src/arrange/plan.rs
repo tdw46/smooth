@@ -1,4 +1,5 @@
 use super::{Layout, Rect, Tile, Tiling};
+pub(super) mod insert;
 mod menu;
 
 pub(super) struct Plan {
@@ -91,6 +92,16 @@ fn drag_slots(kind: Tiling, work: Rect, gap: f32, n: usize) -> Vec<Rect> {
 }
 
 impl Plan {
+    pub fn free() -> Self {
+        Self { slots: Vec::new(), order: Vec::new(), guide: None }
+    }
+
+    pub fn preserving(&self, previous: &[Rect]) -> Vec<Rect> {
+        let mut slots = self.slots.clone();
+        slots.extend(previous.iter().copied().filter(|r| self.slots.iter().all(|p| p.right() <= r.x || r.right() <= p.x || p.bottom() <= r.y || r.bottom() <= p.y)));
+        slots
+    }
+
     pub fn new(tiles: &[Tile], work: Rect, gap: f32, kind: Tiling, point: Option<(f32, f32)>) -> Option<Self> {
         let bounds: Vec<_> = tiles.iter().map(|t| (t.visible(), t.minimum())).collect();
         let max = ((work.w / 240.).floor() * (work.h / 160.).floor()) as usize;
