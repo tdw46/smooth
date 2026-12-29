@@ -509,25 +509,27 @@ pub fn body(ui: &mut Ui, q: Quick) {
     }
 }
 
-fn session_height(st: &State) -> f32 {
+pub(super) fn session_height(st: &State) -> f32 {
     st.sound.sessions.len().max(1) as f32 * 56.0
 }
 
-fn sessions(ui: &mut Ui, mut a: Rect) {
+pub(super) fn sessions(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     if st.sound.sessions.is_empty() {
         ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);
     }
-    for s in &st.sound.sessions {
+    for (idx, s) in st.sound.sessions.iter().enumerate() {
         let mut r = a.cut_top(56.0).inset(4.0, 2.0);
         let name = if s.exe.is_empty() { tr("System sounds").to_string() } else { st.app_name(&s.exe) };
+        let name =
+            if st.sound.sessions.iter().filter(|x| x.exe == s.exe).nth(1).is_some() { format!("{} · {}", name, 1 + st.sound.sessions[..idx].iter().filter(|x| x.exe == s.exe).count()) } else { name };
         let i = r.cut_left(32.0).center(30.0, 30.0);
         if s.exe.is_empty() {
             ui.p.icon(g::SPEAKER, i, 18.0, c.dim);
         } else {
             ui.picture(&IconRef::App(s.exe.clone()), i);
         }
-        ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+        ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.id.clone(), !s.muted)).role = Role::Toggle(s.muted);
         r.cut_left(12.0);
         let mut top = r.cut_top(24.0);
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
@@ -538,7 +540,7 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
         ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
-        let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
+        let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.id.clone())));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
@@ -558,7 +560,7 @@ mod tests {
         st.mixer = true;
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 56.0);
-        st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
+        st.sound.sessions = vec![smooth_platform::audio::Session { id: String::new(), exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
     }

@@ -37,6 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    Lyrics,
     DesktopFlight,
     AppMotion,
     DesktopDrop,
@@ -531,6 +532,7 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        self.sync_lyrics(false);
         crate::uia::publish(self);
     }
 
@@ -603,6 +605,10 @@ impl App {
                     self.after(Tick::Session, 3000);
                 }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
+            }
+            Tick::Lyrics => {
+                self.sync_lyrics(true);
+                self.dirty |= topic::MEDIA;
             }
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
@@ -1025,9 +1031,19 @@ impl App {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
+            Msg::Lyrics(id, rows) => {
+                if st.music.generation == id && st.cfg.home.lyrics {
+                    st.music.lyrics = Some(rows);
+                    st.music.loading = false;
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Msg::Track(t) => {
                 if matches!(self.grab, crate::input::Grab::Slide(Slide::Seek, ..)) {
-                    if t.as_ref().zip(st.track.as_ref()).is_some_and(|(next, old)| next.app == old.app && next.title == old.title && next.can_seek && next.duration == old.duration) {
+                    if t.as_ref()
+                        .zip(st.track.as_ref())
+                        .is_some_and(|(next, old)| next.key == old.key && next.app == old.app && next.title == old.title && next.can_seek && next.duration == old.duration)
+                    {
                         return;
                     }
                     self.grab = crate::input::Grab::None;
@@ -1043,6 +1059,7 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                st.music.update(t.as_ref().and_then(crate::lyrics::Song::from));
                 st.track = t;
                 self.dirty |= topic::MEDIA;
             }
@@ -1058,10 +1075,11 @@ impl App {
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
-                if !mine && st.sound != s {
+                if !mine && (st.sound != s || st.music.wheel.is_some()) {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    self.finish_wheel();
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
@@ -1889,6 +1907,8 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
+        self.st.music.tab = None;
+        self.cancel(Tick::Lyrics);
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
@@ -1965,6 +1985,8 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.st.music.tab = None;
+        self.cancel(Tick::Lyrics);
         if p.what == What::Overview {
             self.leave_overview();
         }
@@ -2372,6 +2394,9 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        if !now.home.lyrics || !now.home.media {
+            self.st.music.clear();
         }
         let pill = now.bar.enabled && now.bar.pill;
         if !pill || !now.alerts.codes {

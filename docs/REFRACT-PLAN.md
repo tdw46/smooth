@@ -85,7 +85,8 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 - [x] [Alt+Tab layouts](#alttab-layouts) — six views with shared selection, live previews and a native fallback.
 - [x] [Features](#features) — one page for the bar, Start, notifications and reversible Windows controls.
 - [x] [Search and calculator](#search-and-calculator) — filtered search, keyboard and keypad input, percentages, copy and reusable session history.
-- [ ] **Next milestone** — 3C · Music and volume. Extend playback controls and the session mixer with independent players and optional lyrics.
+- [x] 3C · Music and volume. See [Music and volume](#music-and-volume).
+- [ ] **Next milestone** — 3D · Clock and activity. Add alarms and progress for supported downloads.
 
 ### Saved Spaces
 
@@ -144,6 +145,12 @@ Select the calculator beside search, press Ctrl+K or type = in an empty field. A
 Choose a history row to reuse its answer, or edit the expression with the pencil. Ans reuses the latest result. Clear removes all 32 possible history entries. AC resets only the input. The calculator works offline. History stays in memory until cleared or Smooth exits. Copied results are subject to your normal clipboard history settings.
 
 **Verification** · `feature/search-calculator` at `933ceb4` builds on evaluation main `6fb3a06` for the shared glass, Start panel and shell controls. Run `cargo test -p smooth-shell native_pill_controls -- --ignored` on a signed-in Windows desktop to check the glass surfaces, keypad and history hit targets in both panel modes with normal and reduced motion. Use `--render calculator sample.png`, `search-math`, `search-settings`, `search-files` or `search-apps` for demo views. The prior evaluation executable is `smooth-before-C95CB8BE1C50.exe`.
+
+### Music and volume
+
+Open the media card in Home and choose Lyrics or Players. Select a player row to follow it, or use the separate transport controls on each row. Seeking depends on player support. Volume controls the output and individual Windows audio sessions. Scroll over an app in the dock to change its active session. Multiple matches open the mixer for a manual choice.
+
+Lyrics are disabled by default. Enabling lookup sends the artist and title to [LRCLIB](https://lrclib.net/docs) while the Lyrics page is open. Smooth checks duration locally, follows the playback clock and discards stale replies. Turn off clears the result. An unanswered match can be retried manually.
 
 ### Review order
 

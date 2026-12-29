@@ -1406,12 +1406,15 @@ impl Overlay {
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
+        if let Some(s) = &self.pop {
+            s.page.levels(v, time);
+        }
         for (_, s) in &self.bar {
             s.page.levels(v, time);
         }
     }
     pub fn has_wave(&self) -> bool {
-        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
+        self.pop.as_ref().is_some_and(|s| s.page.has_wave()) || self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
     }
 
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at

@@ -158,6 +158,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.apps[0].target = r"C:\Programs\rustyfiles\current\rustyfiles.exe".into();
             return Some(vec![]);
         }
+        "music-lyrics" | "music-players" | "music-volume" | "music-opt-in" => {
+            use crate::music::Tab;
+            st.music.tab = Some(match name {
+                "music-players" => Tab::Players,
+                "music-volume" => Tab::Mixer,
+                _ => Tab::Lyrics,
+            });
+            st.music.song = st.track.as_ref().and_then(crate::lyrics::Song::from);
+            st.cfg.home.lyrics = name != "music-opt-in";
+            st.music.lyrics=Some(Ok(crate::lyrics::parse("[00:58.00]Out on the coast\n[01:05.00]Wait for the blue hour\n[01:14.00]Hold the camera steady\n[01:21.00]Let the light find us here\n[01:32.00]A silver trail across the water\n[01:42.00]One last frame before we go")));
+            st.players = ["MSEdge", "AppleMusic"]
+                .into_iter()
+                .enumerate()
+                .take(2)
+                .map(|(i, app)| os::media::Player { key: 1 + i as u64, app: app.into(), playing: i == 0, can_play_pause: true, can_next: true, can_prev: true })
+                .collect();
+            What::Home
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -853,6 +871,8 @@ pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> Sta
     let tint = smooth_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
+        key: 1,
+        rate: 1.,
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
@@ -867,7 +887,7 @@ pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> Sta
         sources: 2,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
-    let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
+    let ses = |exe: &str, volume, muted| os::audio::Session { id: exe.into(), exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
         volume: 0.62,
         muted: false,

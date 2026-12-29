@@ -15,6 +15,8 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod lyrics;
+mod music;
 mod overlay;
 mod pick;
 mod render;

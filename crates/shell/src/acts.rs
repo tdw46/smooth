@@ -45,6 +45,7 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Defaults(action) => self.feature_defaults(action),
             Act::Calculate(action) => self.calculate(action),
+            Act::Music(action) => self.music_action(action),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -183,7 +184,14 @@ impl App {
                         self.dirty |= topic::MEDIA;
                     }
                 }
-                let _ = self.to.media.send(c);
+                use media::{Button, Cmd};
+                let cmd = match (c, self.st.track.as_ref()) {
+                    (Cmd::Toggle, Some(t)) => Cmd::Current(t.key, if t.playing { Button::Play } else { Button::Pause }),
+                    (Cmd::Next, Some(t)) => Cmd::Current(t.key, Button::Next),
+                    (Cmd::Prev, Some(t)) => Cmd::Current(t.key, Button::Previous),
+                    _ => c,
+                };
+                let _ = self.to.media.send(cmd);
             }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
@@ -350,7 +358,7 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::MuteApp(exe, on) => {
-                for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
+                for s in self.st.sound.sessions.iter_mut().filter(|s| s.id == exe) {
                     s.muted = on;
                 }
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
