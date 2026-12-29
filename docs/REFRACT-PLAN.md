@@ -87,7 +87,8 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 - [x] [Search and calculator](#search-and-calculator) — filtered search, keyboard and keypad input, percentages, copy and reusable session history.
 - [x] 3C · Music and volume. See [Music and volume](#music-and-volume).
 - [x] 3D · Clock and activity. See [Clock and activity](#clock-and-activity).
-- [ ] **Next milestone** — 3E · Codes and notifications. Keep automatic copying opt-in.
+- [ ] **Next milestone** — [5D · Standalone iMessage](#standalone-imessage-client). Verify a real connection, a private incoming alert and opening the correct client before starting 3E.
+- [ ] **After iMessage** — [3E · Codes and notifications](#messaging-sources-for-3e). Plan for ArtCraft email as a later provider. Keep automatic copying opt-in.
 
 ### Saved Spaces
 
@@ -174,9 +175,10 @@ Each milestone starts on its own branch from current upstream. Keep independent 
 | Window state and motion | feature/window-states, feature/app-transitions |
 | Workspaces | feature/saved-spaces, feature/session-resume |
 | Switcher refinements | feature/switcher-search |
-| 3A–3E | feature/bar-panels, feature/search-calculator, feature/music-volume, feature/clock-activity, feature/notification-codes |
+| 3A–3D | feature/bar-panels, feature/search-calculator, feature/music-volume, feature/clock-activity |
+| 5D before 3E | Standalone client in its own repository, then feature/message-detection, then feature/notification-codes |
 | 4A–4B | feature/notes, feature/calendar |
-| 5A–5D | feature/calls, feature/phone, feature/mail, feature/message-detection |
+| 5A–5C | feature/calls, feature/phone, feature/mail |
 | 6A–6D | feature/context-menus, feature/appearance, feature/cursors, feature/setup |
 
 Build these on the same placement coordinator. A workspace is a named set of windows and launch targets. It does not replace Windows virtual desktops.
@@ -212,11 +214,21 @@ The first column gives the proposed delivery order. **Keep** means exercise exis
 | 6C · Cursor set | **Add** an optional original family covering 17 pointer roles. Start inside Smooth. Evaluate system-wide replacement only with reliable restoration. | Prove the exact previous custom scheme survives normal exit, crash and reboot before offering system-wide use. |
 | 6D · Updates and setup | **Keep** local install, optional startup and recovery. Plan an optional fork-owned update channel, gallery refresh, offline use, help, feedback and uninstall with keep-data choice. | Verify provenance, stage updates for a later launch, support rollback and opt-out. Keep upstream auto-update off so it cannot overwrite this fork. No silent shell restart. |
 
+### Messaging sources for 3E
+
+Gate 3E on a real, authorized iMessage session. Test receiving an ordinary message, one alert for a new arrival, opening the right app from the notification and disconnecting. Use synthetic codes for verification. A sample inbox, an installed app ID or a test notification alone cannot pass this gate.
+
+Use one provider contract for Smooth Messages and, later, the ArtCraft email client. Identify each installation by its verified Windows sender ID. Do not guess the mail provider from an app title, the ArtCraft launcher or a browser profile. Treat opening the app, opening a specific message, unread totals and code access as separate capabilities. Scope message IDs and deduplication by provider and account.
+
+Keep private alerts generic. For future code handling, require the user to enable that provider and a trusted local channel for a short-lived code. Never put the code in a toast, launcher argument, log, saved history or sync payload. Existing notification and manual-copy behavior must keep working when either provider is missing. Test the mail integration with a synthetic inbox before connecting a real account.
+
 ### Standalone iMessage client
 
 **Product boundary.** Keep the client in a sibling repository with its own executable, installer, updates, settings, account state and uninstall path. Smooth should build and run when the client has never been installed. The client should work with the stock Windows desktop. This is independent of the Android pairing feature in 5B.
 
-**Starting points.** Plan a local fork of [WinMessages](https://github.com/riftaway7-code/winmessages) for its Tauri, React and Rust desktop UI. Preserve the [MIT notice](https://github.com/riftaway7-code/winmessages/blob/main/LICENSE) and review vendored dependencies separately. Upstream documents activation failures and Mac hardware impersonation. Keep the UI independent of that backend. Require a verified, authorized messaging connection before calling the client functional. Use [ehmo/imsg](https://github.com/ehmo/imsg) as a reference for attachments, incoming events and delivery feedback. It lists macOS and Linux and has a [custom MITNC license](https://github.com/ehmo/imsg/blob/main/LICENSE). Evaluate Windows support and reuse terms separately before adopting any code.
+**Starting points.** The standalone desktop work uses a local fork of [WinMessages](https://github.com/riftaway7-code/winmessages) for its Tauri, React and Rust desktop UI. Preserve the [MIT notice](https://github.com/riftaway7-code/winmessages/blob/main/LICENSE) and review vendored dependencies separately. Upstream documents activation failures and Mac hardware impersonation. Keep the UI independent of that backend. Require a verified, authorized messaging connection before calling the client functional. Use [ehmo/imsg](https://github.com/ehmo/imsg) as a reference for attachments, incoming events and delivery feedback. It lists macOS and Linux and has a [custom MITNC license](https://github.com/ehmo/imsg/blob/main/LICENSE). Evaluate Windows support and reuse terms separately before adopting any code.
+
+**Current implementation.** Smooth recognizes the installed client by its Windows app ID and checks the per-user Start shortcut, target and arguments when the shell inventory lags. Verify with the optional Windows test `native_message_discovery`. The separate Smooth Messages client uses a Rust and React desktop host. Its optional Mac transport speaks the [imsg JSON-RPC interface](https://github.com/openclaw/imsg/blob/main/docs/rpc.md) over SSH. This connector is distinct from the earlier ehmo/imsg research. Only an explicit connection loads real threads. Shared notification previews are generic and disabled by default. Live pairing, verification of alert routing, attachment transfer and the ArtCraft mail integration remain open.
 
 1. **Standalone experience.** Start with synthetic conversations, compose and drafts, unread badges, attachments, delivery states and reconnect errors. Match Smooth’s visual style without linking its shell. Keep credentials, contacts, history and delivery logic inside the client. Validate live messaging separately from UI and discovery.
 2. **Detect without launching.** Use Smooth’s [installed app inventory](../crates/platform/src/apps.rs) and [notification sender IDs](../crates/platform/src/notify.rs). Give the installed client a stable Windows AppUserModelID. Verify the actual ID in a packaged test, since the [Tauri identifier](https://github.com/riftaway7-code/winmessages/blob/main/app/src-tauri/tauri.conf.json) alone is insufficient evidence. Distinguish installed, connected and unavailable. Never infer a connection from the window title or a toast.

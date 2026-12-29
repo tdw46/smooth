@@ -40,6 +40,26 @@ const fn package(pid: u32) -> PROPERTYKEY {
 }
 const PACKAGE_PLACE: PROPERTYKEY = package(15);
 const PACKAGE_NAME: PROPERTYKEY = package(21);
+const MESSAGES: &str = "io.github.tdw46.SmoothMessages";
+fn message_client() -> Option<App> {
+    let link = known_dir(&FOLDERID_Programs)?.join("Smooth Messages.lnk");
+    let expected = known_dir(&FOLDERID_LocalAppData)?.join(r"Programs\Smooth Messages\smooth-messages.exe");
+    if !link.is_file() || !expected.is_file() {
+        return None;
+    }
+    let shell: IShellItem2 = unsafe { SHCreateItemFromParsingName(&HSTRING::from(link.as_os_str()), None).ok()? };
+    let target = prop(&shell, &PKEY_Link_TargetParsingPath);
+    if prop(&shell, &PKEY_AppUserModel_ID) != MESSAGES || !target.eq_ignore_ascii_case(&expected.to_string_lossy()) || !prop(&shell, &PKEY_Link_Arguments).is_empty() {
+        return None;
+    }
+    Some(App { id: MESSAGES.into(), name: "Smooth Messages".into(), target, ..Default::default() })
+}
+fn merge_client(apps: &mut Vec<App>, client: Option<App>) {
+    if let Some(app) = client {
+        apps.retain(|other| other.id != app.id && !other.target.eq_ignore_ascii_case(&app.target));
+        apps.push(app);
+    }
+}
 
 /// Shortcuts that hand something to a common program, such as a prepared command prompt, must
 /// not claim every window of that program. The flag says whether the shortcut has arguments.
@@ -86,6 +106,7 @@ pub fn installed() -> Vec<App> {
         }
     };
     let mut v = own_targets(read().unwrap_or_default());
+    merge_client(&mut v, message_client());
     // Manuals and web links next to programs only get in the way.
     v.retain(|a| {
         let t = a.target.to_lowercase();
@@ -231,6 +252,11 @@ fn behind(id: &str) -> (String, String) {
 
 /// The icon of an app id or of any file. `px` is the wanted size in pixels.
 pub fn icon(id: &str, px: i32) -> Option<Pixels> {
+    if id == MESSAGES {
+        if let Some(app) = message_client() {
+            return icon(&app.target, px);
+        }
+    }
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
@@ -350,6 +376,9 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
 }
 
 pub fn launch(id: &str, admin: bool) -> bool {
+    if id == MESSAGES {
+        return message_client().is_some_and(|app| crate::util::run(&app.target, "", false));
+    }
     if id.starts_with("steam:") {
         return crate::util::open(id);
     }
@@ -561,6 +590,28 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn message_discovery_never_matches_a_display_name() {
+        let client = App { id: MESSAGES.into(), name: "Smooth Messages".into(), target: r"C:\sample\client.exe".into(), ..Default::default() };
+        let other = App { id: "other".into(), name: client.name.clone(), target: "other.exe".into(), ..Default::default() };
+        let mut apps = vec![other.clone()];
+        merge_client(&mut apps, None);
+        assert_eq!(apps, vec![other.clone()]);
+        apps.push(App { id: "shortcut".into(), target: client.target.to_uppercase(), ..Default::default() });
+        merge_client(&mut apps, Some(client.clone()));
+        merge_client(&mut apps, Some(client.clone()));
+        assert_eq!(apps, vec![other, client]);
+    }
+    #[test]
+    #[ignore = "requires the standalone Smooth Messages installation"]
+    fn native_message_discovery() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let client = message_client().expect("Install the standalone client and register its Start shortcut");
+        let apps = installed();
+        assert_eq!(apps.iter().filter(|app| app.id == MESSAGES).count(), 1);
+        assert!(apps.iter().any(|app| app.id == MESSAGES && app.target == client.target));
+        assert!(icon(MESSAGES, 48).is_some());
+    }
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };
