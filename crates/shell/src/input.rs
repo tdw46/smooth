@@ -1283,6 +1283,7 @@ impl App {
         };
         match k {
             Key::DesktopBy(delta) => self.move_desktop(delta),
+            Key::Snap(v, h) => self.snap_arrow(VIRTUAL_KEY(v), h),
             Key::Overview if self.panel() == Some(&What::Overview) => self.close(true),
             Key::Overview => toggle(self, What::Overview, false),
             Key::Win => toggle(self, What::Start, true),

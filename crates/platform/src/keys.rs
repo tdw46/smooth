@@ -26,6 +26,7 @@ pub enum Key {
     Sound,
     Overview,
     DesktopBy(isize),
+    Snap(u16, isize),
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -40,6 +41,26 @@ pub enum Key {
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
+static LAYOUTS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+pub fn layouts(ids: Vec<isize>) {
+    if let Ok(mut list) = LAYOUTS.lock() {
+        *list = ids;
+    }
+}
+fn snap_focus(v: VIRTUAL_KEY) -> Option<isize> {
+    if !matches!(v, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT) {
+        return None;
+    }
+    let list = LAYOUTS.try_lock().ok()?;
+    if list.is_empty() {
+        return None;
+    }
+    unsafe {
+        let h = GetForegroundWindow();
+        let m = windows::Win32::Graphics::Gdi::MonitorFromWindow(h, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONULL);
+        list.contains(&(m.0 as isize)).then_some(h.0 as isize)
+    }
+}
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static OVERVIEW: AtomicBool = AtomicBool::new(false);
@@ -111,6 +132,7 @@ struct Verdict {
     key: Option<Key>,
 }
 struct On {
+    snap: Option<isize>,
     win_only: bool,
     win: bool,
     overview: bool,
@@ -280,6 +302,7 @@ impl Machine {
             }
             if !self.alt && !ctrl {
                 let k = match vk {
+                    0x25..=0x28 if !self.shift && on.snap.is_some() => on.snap.map(|h| Key::Snap(vk, h)),
                     0x09 if on.overview && !self.shift => Some(Key::Overview),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
@@ -355,6 +378,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let on = On {
+                    snap: snap_focus(VIRTUAL_KEY(k.vkCode as u16)),
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
@@ -446,11 +470,23 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { overview: true, win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { snap: None, overview: true, win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
     const LWIN: u16 = VK_LWIN.0;
+    #[test]
+    fn arrows_only_in_active_layout() {
+        for v in [VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT] {
+            let on = On { snap: Some(88), ..ALL };
+            let keys = [(LWIN, true), (v.0, true), (v.0, false), (LWIN, false)];
+            let got = run(&mut Machine::default(), &on, &keys);
+            assert_eq!(got[1].key, Some(Key::Snap(v.0, 88)));
+            assert!(got[2].swallow);
+            assert!(!run(&mut Machine::default(), &ALL, &keys)[1].swallow);
+            assert!(!run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LSHIFT.0, true), (v.0, true)])[2].swallow);
+        }
+    }
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
 
@@ -469,7 +505,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { overview: false, win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { snap: None, overview: false, win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -518,7 +554,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { overview: false, win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { snap: None, overview: false, win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
