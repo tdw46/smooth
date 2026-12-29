@@ -1,6 +1,7 @@
 use super::{Layout, Rect, Tile, Tiling};
 pub(super) mod insert;
 mod menu;
+pub(super) mod vacancy;
 
 pub(super) struct Plan {
     pub slots: Vec<Rect>,
@@ -92,6 +93,14 @@ fn drag_slots(kind: Tiling, work: Rect, gap: f32, n: usize) -> Vec<Rect> {
 }
 
 impl Plan {
+    pub fn single(slot: Rect) -> Self {
+        Self { slots: vec![slot], order: vec![0], guide: None }
+    }
+
+    pub fn moves_active(&self) -> bool {
+        self.order.contains(&0)
+    }
+
     pub fn free() -> Self {
         Self { slots: Vec::new(), order: Vec::new(), guide: None }
     }

@@ -1,9 +1,9 @@
 use super::{Plan, Rect};
 use smooth_core::rect;
 
-type Pane = (Rect, (f32, f32));
+pub(super) type Pane = (Rect, (f32, f32));
 
-fn orient(r: Rect, vertical: bool) -> Rect {
+pub(super) fn orient(r: Rect, vertical: bool) -> Rect {
     if vertical {
         r
     } else {
@@ -20,18 +20,42 @@ fn axes(pair: (f32, f32), vertical: bool) -> (f32, f32) {
 }
 
 pub fn split(active: (f32, f32), index: usize, (area, minimum): Pane, gap: f32, at: (f32, f32)) -> Option<Plan> {
+    split_beside(active, index, (area, minimum), gap, at, &[])
+}
+
+fn split_beside(active: (f32, f32), index: usize, (area, minimum): Pane, gap: f32, at: (f32, f32), holes: &[Rect]) -> Option<Plan> {
     let x = (at.0 - area.cx()) / area.w;
     let y = (at.1 - area.cy()) / area.h;
     let across = x.abs() > y.abs() || (x.abs() == y.abs() && area.w >= area.h);
     for vertical in [across, !across] {
-        let r = orient(area, vertical);
+        let mut r = orient(area, vertical);
         let (a, h) = axes(active, vertical);
         let (b, k) = axes(minimum, vertical);
+        let offset = if vertical { x } else { y };
+        let needed = a + gap + b;
+        for before in [offset < 0., offset >= 0.] {
+            if r.w >= needed && (before != (offset < 0.) || offset.abs() < 0.38) {
+                break;
+            }
+            let Some(space) = holes.iter().map(|&s| orient(s, vertical)).find(|s| {
+                let distance = if before { r.x - s.right() } else { s.x - r.right() };
+                (distance - gap).abs() <= 2. && s.y <= r.y && s.bottom() >= r.bottom()
+            }) else {
+                continue;
+            };
+            if before == (offset < 0.) && space.w >= a && space.h >= h {
+                return Some(Plan::single(orient(space, vertical)));
+            }
+            if r.w < needed {
+                let end = r.right().max(space.right());
+                r.x = r.x.min(space.x);
+                r.w = end - r.x;
+            }
+        }
         let total = r.w - gap;
         if r.h < h.max(k) || total < a + b {
             continue;
         }
-        let offset = if vertical { x } else { y };
         let size = (total * (1. - offset.abs().min(0.5)) * (2. / 3.)).round().clamp(a, total - b);
         let left = if offset < 0. { size } else { total - size };
         let mut slots = vec![orient(rect(r.x, r.y, left, r.h), vertical), orient(rect(r.x + left + gap, r.y, total - left, r.h), vertical)];
@@ -123,9 +147,14 @@ fn seam(panes: &[Pane], gap: f32, point: (f32, f32), vertical: bool, front: Opti
     Some(Plan { slots, order, guide: None })
 }
 
-pub fn over(panes: &[Pane], gap: f32, point: (f32, f32)) -> Option<Plan> {
+#[cfg(test)]
+fn over(panes: &[Pane], gap: f32, point: (f32, f32)) -> Option<Plan> {
+    over_with_space(panes, gap, point, &[])
+}
+
+pub(super) fn over_with_space(panes: &[Pane], gap: f32, point: (f32, f32), holes: &[Rect]) -> Option<Plan> {
     let front = panes.iter().enumerate().skip(1).find(|(_, (r, _))| r.contains(point.0, point.1)).map(|(i, _)| i);
-    seam(panes, gap, point, true, front).or_else(|| seam(panes, gap, point, false, front)).or_else(|| front.and_then(|i| split(panes[0].1, i, panes[i], gap, point)))
+    seam(panes, gap, point, true, front).or_else(|| seam(panes, gap, point, false, front)).or_else(|| front.and_then(|i| split_beside(panes[0].1, i, panes[i], gap, point, holes)))
 }
 
 #[cfg(test)]
