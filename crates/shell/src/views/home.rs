@@ -39,6 +39,9 @@ fn agenda_height(st: &State) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if matches!(st.music.tab, Some(crate::music::Tab::Lyrics | crate::music::Tab::Art)) {
+        return (412f32.min(ctx.w - 24.), 680f32.min(ctx.h - 50.));
+    }
     if st.music.tab.is_some() {
         return (482.0f32.min(ctx.w - 24.), 552.0f32.min(ctx.h - 50.));
     }
@@ -162,17 +165,13 @@ pub(super) fn media(ui: &mut Ui, r: Rect) {
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
         }
     }
-    if let Some(act) = &open {
-        let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
-        s.detail = t.title.clone();
-    }
+    ui.spot(cover, "Now playing", 13., Act::Music(crate::music::Action::Show(Some(crate::music::Tab::Art))));
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
     if st.music.tab.is_none() {
         use crate::music::{Action, Tab};
-        for (g, label, tab) in [(g::CAST, "Players", Tab::Players), (g::TEXT, "Synced lyrics", Tab::Lyrics)] {
-            ui.icon_button(top.cut_right(32.).center(30., 30.), g, label, Act::Music(Action::Show(Some(tab))));
-        }
+        ui.icon_button(top.cut_right(32.).center(30., 30.), g::CAST, "Players", Act::Music(Action::Show(Some(Tab::Players))));
+        super::music::lyrics_button(ui, top.cut_right(32.).center(30., 30.), false);
     } else {
         ui.out.wave = Some((top.cut_right(34.).center(26., 20.), tint));
     }

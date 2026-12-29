@@ -11,6 +11,7 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    Art,
     Lyrics,
     Players,
     Mixer,
@@ -20,6 +21,8 @@ pub enum Action {
     Show(Option<Tab>),
     Enable(bool),
     Retry,
+    Browse(i32),
+    Follow,
     Seek(u64, u64),
     Pick(u64),
 }
@@ -29,17 +32,26 @@ pub struct Music {
     pub song: Option<Song>,
     pub lyrics: Option<Result<Vec<Line>, &'static str>>,
     pub line: Option<Animated>,
+    pub art: Option<Animated>,
+    pub browse: Option<f32>,
     pub generation: u64,
     pub loading: bool,
     pub wheel: Option<(String, isize, i32, Instant)>,
     pub app_volume: Option<(String, String, f32)>,
 }
 impl Music {
+    fn browse_lines(&mut self, delta: i32, now: f64) {
+        if let Some(Ok(rows)) = &self.lyrics {
+            let from = self.browse.unwrap_or_else(|| lyrics::index(rows, now).unwrap_or(0) as f32);
+            self.browse = Some((from - delta as f32 / 120.).clamp(0., rows.len().saturating_sub(1) as f32));
+        }
+    }
     pub fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.loading = false;
         self.lyrics = None;
         self.line = None;
+        self.browse = None;
     }
     pub fn update(&mut self, song: Option<Song>) {
         if self.song != song {
@@ -66,7 +78,18 @@ impl App {
         }
         match action {
             Action::Show(tab) => {
-                self.st.music.tab = tab;
+                let m = &mut self.st.music;
+                m.browse = None;
+                m.art = match tab {
+                    Some(Tab::Art | Tab::Lyrics) => {
+                        let to = if tab == Some(Tab::Lyrics) { 1. } else { 0. };
+                        let mut art = if matches!(m.tab, Some(Tab::Lyrics | Tab::Art)) { m.art.take().unwrap_or_else(|| Animated::new(1. - to)) } else { Animated::new(to) };
+                        art.go(Instant::now(), to, self.motion.follow());
+                        Some(art)
+                    }
+                    _ => None,
+                };
+                m.tab = tab;
                 let _ = self.to.audio.send(audio::Cmd::Watch(tab == Some(Tab::Mixer)));
                 if tab != Some(Tab::Lyrics) {
                     self.cancel(Tick::Lyrics);
@@ -77,11 +100,14 @@ impl App {
                 self.st.music.clear();
             }
             Action::Retry => self.st.music.clear(),
+            Action::Follow => self.st.music.browse = None,
+            Action::Browse(delta) => self.st.music.browse_lines(delta, self.st.track.as_ref().map_or(0., |t| t.now())),
             Action::Pick(key) => {
                 let _ = self.to.media.send(media::Cmd::Select(key));
             }
             Action::Seek(key, ms) => {
                 if let Some(t) = self.st.track.as_mut().filter(|t| t.key == key && t.can_seek) {
+                    self.st.music.browse = None;
                     t.position = (ms as f64 / 1000.).min(t.duration);
                     t.at = Instant::now();
                     let _ = self.to.media.send(media::Cmd::Seek(key, t.position));
@@ -92,7 +118,13 @@ impl App {
     }
 
     pub fn sync_lyrics(&mut self, fetch: bool) {
-        if self.panel() != Some(&What::Home) || self.st.music.tab != Some(Tab::Lyrics) || !self.st.cfg.home.lyrics || !self.st.cfg.home.media {
+        if self.panel() != Some(&What::Home) {
+            return;
+        }
+        if self.st.music.art.as_ref().is_some_and(|v| !v.settled(Instant::now())) {
+            self.after(Tick::Lyrics, 16);
+        }
+        if self.st.music.tab != Some(Tab::Lyrics) || !self.st.cfg.home.lyrics || !self.st.cfg.home.media {
             return;
         }
         let Some(t) = &self.st.track else { return };
@@ -100,7 +132,8 @@ impl App {
         if let Some(Ok(rows)) = &music.lyrics {
             let at = Instant::now();
             let now = t.now();
-            let pos = lyrics::index(rows, now).map_or(-1., |i| i as f32);
+            let live = lyrics::index(rows, now).map_or(-1., |i| i as f32);
+            let pos = music.browse.unwrap_or(live);
             let line = music.line.get_or_insert_with(|| Animated::new(pos));
             if pos != line.target() {
                 let spring = if (line.target() - pos).abs() > 2. { None } else { self.motion.follow() };
@@ -110,7 +143,7 @@ impl App {
             if !line.settled(at) {
                 self.after(Tick::Lyrics, 16);
             } else if t.playing {
-                if let Some(next) = rows.get((pos + 1.) as usize).filter(|l| l.ms as f64 <= t.duration * 1000.) {
+                if let Some(next) = rows.get((live + 1.) as usize).filter(|l| l.ms as f64 <= t.duration * 1000.) {
                     let delay = ((next.ms as f64 - now * 1000.) / t.rate).ceil().max(1.) as u64;
                     self.after(Tick::Lyrics, delay);
                 }
@@ -180,6 +213,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browsing_does_not_jump_with_playback() {
+        let mut music = Music { lyrics: Some(Ok(lyrics::parse("[00:00]one\n[00:03]two\n[00:06]three"))), ..Music::default() };
+        music.browse_lines(-120, 3.1);
+        assert_eq!(music.browse, Some(2.));
+        music.browse_lines(60, 0.);
+        assert_eq!(music.browse, Some(1.5));
+        music.browse_lines(480, 6.);
+        assert_eq!(music.browse, Some(0.));
+        music.clear();
+        assert!(music.browse.is_none());
+    }
     #[test]
     fn wheel_targets_only_one_active_session() {
         let make = |id: &str, exe: &str, playing| audio::Session { id: id.into(), exe: exe.into(), volume: 0.5, muted: false, playing };
