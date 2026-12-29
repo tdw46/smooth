@@ -9,6 +9,9 @@ use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
 use windows::Storage::Streams::*;
 
+#[path = "media_seek.rs"]
+mod seek;
+
 type Session = GlobalSystemMediaTransportControlsSession;
 type Manager = GlobalSystemMediaTransportControlsSessionManager;
 
@@ -232,7 +235,7 @@ fn read(s: &Session, key: u64, song: &(String, String, Option<Arc<Pixels>>), sou
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
-        can_seek: (c.IsPlaybackPositionEnabled()? || app.to_ascii_lowercase().contains("applemusic")) && end > 0.0,
+        can_seek: (c.IsPlaybackPositionEnabled()? || seek::apple(&app)) && end > 0.0,
         shuffle: c.IsShuffleEnabled().unwrap_or(false).then(|| i.IsShuffleActive().and_then(|r| r.Value()).unwrap_or(false)),
         repeat: c.IsRepeatEnabled().unwrap_or(false).then(|| i.AutoRepeatMode().and_then(|r| r.Value()).map_or(0, |v| v.0)),
         sources,
@@ -263,6 +266,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut players = Vec::new();
         let mut sequence = 0;
         let mut current_key = 0;
+        let mut recheck = None;
         let mut all: Vec<Session> = vec![];
         loop {
             if cmd == Cmd::Sessions {
@@ -331,8 +335,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Current(key, button) if key == current_key => Transport::press(s, button),
                     Cmd::Shuffle(key, b) if key == current_key => s.TryChangeShuffleActiveAsync(b).map(|_| ()),
                     Cmd::Repeat(key, m) if key == current_key => s.TryChangeAutoRepeatModeAsync(windows::Media::MediaPlaybackAutoRepeatMode(m)).map(|_| ()),
-                    Cmd::Seek(key, t) if key == current_key => {
-                        s.GetTimelineProperties().and_then(|line| line.StartTime()).and_then(|start| s.TryChangePlaybackPositionAsync(start.Duration + (t * TICKS) as i64)).map(|_| ())
+                    Cmd::Seek(key, seconds) => {
+                        recheck = last.as_ref().filter(|track| track.key == key && key == current_key && seek::send(s, track, seconds)).map(|_| (key, seconds, Instant::now()));
+                        Ok(())
                     }
                     _ => Ok(()),
                 };
@@ -352,13 +357,27 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 song = Default::default();
             }
             let now = watch.as_ref().and_then(|w| read(&w.session, current_key, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
-            if now != last {
+            let seeking = matches!(cmd, Cmd::Seek(..)) || recheck.is_some();
+            if let Some((key, seconds, since)) = recheck {
+                if now.as_ref().is_none_or(|t| t.key != key || (t.now() - seconds).abs() <= 1.) || since.elapsed().as_millis() >= 900 || cmd == Cmd::Song {
+                    recheck = None;
+                }
+            }
+            if now != last || seeking {
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
-                Ok(c) => c,
-                Err(_) => break,
+            cmd = if recheck.is_some() {
+                match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                    Ok(c) => c,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Cmd::Changed,
+                    Err(_) => break,
+                }
+            } else {
+                match rx.recv() {
+                    Ok(c) => c,
+                    Err(_) => break,
+                }
             };
             // Players announce every change several times over.
             while cmd == Cmd::Changed {

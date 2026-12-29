@@ -152,7 +152,7 @@ fn player(ui: &mut Ui) {
     let mut vol = a.cut_bottom(44.);
     let mut keys = a.cut_bottom(68.);
     let mut timer = a.cut_bottom(42.);
-    let now = t.now();
+    let now = st.music.position(t);
     bar(ui, timer.cut_top(22.), "Position", if t.duration > 0. { (now / t.duration) as f32 } else { 0. }, t.can_seek.then_some(Slide::Seek));
     ui.text(&countdown(now as i64), timer, 12., 500, c.dim);
     ui.right(&format!("-{}", countdown((t.duration - now).max(0.) as i64)), timer, 12., 500, c.dim);
@@ -258,7 +258,7 @@ fn lyrics(ui: &mut Ui, a: Rect) {
             ui.button(b.center(100., 32.), None, "Retry", Kind::Normal, Act::Music(Action::Retry));
         }
         Some(Ok(rows)) => {
-            let idx = crate::lyrics::index(rows, t.now());
+            let idx = crate::lyrics::index(rows, st.music.position(t));
             let pos = st.music.line.as_ref().map_or(idx.map_or(-1., |i| i as f32), |line| line.value(std::time::Instant::now()));
             ui.p.clip(a);
             let at = (pos.max(0.) as usize).min(rows.len().saturating_sub(1));

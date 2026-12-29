@@ -643,7 +643,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(14.0);
             if t.can_seek && t.duration > 0. {
-                f.add(86., |ui, r| pill_slider(ui, r, (t.now() / t.duration) as f32, music_color(st), tr("Position"), Slide::Seek));
+                f.add(86., |ui, r| pill_slider(ui, r, (st.music.position(t) / t.duration) as f32, music_color(st), tr("Position"), Slide::Seek));
                 f.gap(12.);
             }
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
