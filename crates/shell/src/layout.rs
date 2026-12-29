@@ -16,11 +16,14 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    if !st.cfg.bar.enabled {
+        return Vec::new();
+    }
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| (i.kind != Island::Tray || i.w > 0.0) && (st.cfg.bar.pill || i.kind != Island::Pill));
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {

@@ -213,6 +213,9 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub enabled: bool,
+    pub pill: bool,
+    pub start: bool,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
@@ -382,6 +385,9 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
+            enabled: true,
+            pill: true,
+            start: true,
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
@@ -488,7 +494,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || (self.bar.enabled && self.bar.pill && (self.alerts.in_pill || self.alerts.codes))
     }
     pub fn repair(&mut self) {
         let mut slots = std::collections::HashSet::new();
@@ -553,6 +559,22 @@ mod tests {
         assert!(!saved.bar.spring_snap);
         assert!(!saved.bar.title_snap);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn desktop_modules_preserve_existing_profiles() {
+        let mut c = Config::parse("[bar]\nall_screens = false");
+        assert!(c.bar.enabled && c.bar.start && c.bar.pill);
+        c.home.notifications = false;
+        c.alerts.in_pill = true;
+        assert!(c.reads_notifications());
+        c.bar.pill = false;
+        assert!(!c.reads_notifications());
+        c.bar.start = false;
+        c.bar.enabled = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c, saved);
+        assert!(saved.bar.order.contains(&Island::Pill));
     }
 
     #[test]

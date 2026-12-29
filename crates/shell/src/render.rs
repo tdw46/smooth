@@ -46,6 +46,11 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name == "settings-features" {
+            st.defaults.companion = has("companion");
+            st.defaults.reviewing = has("review");
+            st.cfg.general.mission_control = has("mission");
+        }
         if name == "switcher" {
             if let Some(layout) = val("layout") {
                 let Some(style) = smooth_core::config::SwitcherLayout::ALL.iter().find(|style| format!("{style:?}").eq_ignore_ascii_case(layout)) else { std::process::exit(2) };
@@ -124,7 +129,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 let elapsed = val("elapsed").and_then(|v| v.parse::<u32>().ok()).unwrap_or(80);
                 dock_frame(&gfx, &st, scale, name == "dock-launch", elapsed as f32 / 1000.)?
             } else {
-                paint(&gfx, &st, &list, scale)?
+                paint(&gfx, &st, &list, scale, name == "settings-features" && has("more"))?
             };
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
@@ -512,6 +517,9 @@ fn glass(p: &mut Painter, st: &State, r: Rect, what: &What) {
 
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
+    view_at(p, st, ctx, w, r, false)
+}
+fn view_at(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, bottom: bool) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
@@ -556,7 +564,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            let offset = if bottom { (h - r.h).max(0.) } else { 0. };
+            p.inner(rect(r.x, r.y - offset, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
@@ -672,7 +681,7 @@ fn dock_frame(gfx: &Rc<Gfx>, st: &State, scale: f32, opening: bool, time: f32) -
     Ok((w, h, pixels))
 }
 
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, bottom: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
@@ -717,7 +726,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
                 glass(p, st, r, x);
-                view(p, st, ctx, x, r);
+                view_at(p, st, ctx, x, r, bottom);
             }
         }
     })?;

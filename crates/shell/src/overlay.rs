@@ -68,11 +68,7 @@ impl Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
-        None
-    } else {
-        panel_owner(w)
-    }
+    panel_owner(w).filter(|i| st.cfg.bar.enabled && !st.cfg.bar.floating_panels && (*i != Island::Pill || st.cfg.bar.pill))
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -139,7 +135,7 @@ pub struct Shown {
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
-    pub held: Option<(Island, f32)>,
+    pub held: Option<(isize, Island, f32)>,
     pub cargo: Option<Cargo>,
     pub destination: Option<Landing>,
     pub layouts: Option<crate::arrange::LayoutShelf>,
@@ -529,7 +525,8 @@ impl Overlay {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
         }
-        if let Some((i, x)) = shown.held {
+        let held_on_screen = shown.held.filter(|h| h.0 == self.m.id);
+        if let Some((_, i, x)) = held_on_screen {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 p.1.x = x - p.1.w / 2.0;
             }
@@ -547,7 +544,7 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    let held = shown.held.is_some_and(|h| h.0 == *i);
+                    let held = held_on_screen.is_some_and(|h| h.1 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
@@ -606,7 +603,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(..) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if panel_owner(w).is_some() && grown.is_none() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -1910,6 +1907,27 @@ mod tests {
         assert_eq!(art.label, smooth_core::i18n::tr("Play"));
         st.artwork_hover = None;
         assert!(matches!(st.pill(), Pill::Next(..)));
+        overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+        let before = overlay.island(Island::Apps).unwrap();
+        for (id, expected) in [(m.id.wrapping_add(1), before.cx()), (m.id, 100.)] {
+            let held = Shown { held: Some((id, Island::Apps, 100.)), ..Default::default() };
+            overlay.refresh(&st, motion, &held, u32::MAX).unwrap();
+            assert_eq!(overlay.island(Island::Apps).unwrap().cx(), expected);
+        }
+        st.cfg.bar.pill = false;
+        st.cfg.bar.floating_panels = false;
+        let show = |what| Shown { panel: Some(Panel { what, monitor: m.id, from: rect(100., 100., 30., 30.) }), ..Default::default() };
+        overlay.refresh(&st, motion, &show(What::Start), u32::MAX).unwrap();
+        assert!(overlay.island(Island::Pill).is_none());
+        assert!(overlay.pop.is_some());
+        st.cfg.bar.enabled = false;
+        overlay.refresh(&st, motion, &show(What::Settings(crate::state::Page::Features)), u32::MAX).unwrap();
+        assert!(overlay.bar.is_empty());
+        assert!(overlay.sheet.is_some());
+        st.cfg.bar.enabled = true;
+        st.cfg.bar.pill = true;
+        overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+        assert_eq!(overlay.bar.iter().filter(|(i, _)| *i == Island::Pill).count(), 1);
     }
 
     #[test]

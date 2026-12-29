@@ -80,6 +80,7 @@ pub enum Menu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
+    Features,
     Look,
     Bar,
     Spaces,
@@ -93,7 +94,8 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Spaces, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Features, Page::Look, Page::Bar, Page::Spaces, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -166,6 +168,7 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Defaults(crate::features::Action),
     Desktop(u128),
     MissionWindow(isize, u32),
     NameDesktop(u128),
@@ -376,6 +379,7 @@ pub struct State {
     pub shelf: crate::shelf::Shelf,
     pub spaces: crate::spaces::Manager,
     pub cfg: Config,
+    pub defaults: crate::features::Defaults,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -472,13 +476,18 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
+    pub fn new(mut cfg: Config, look: os::util::SystemLook) -> State {
+        if crate::companion() {
+            cfg.bar.enabled = true;
+            cfg.bar.start = true;
+        }
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             shelf: Default::default(),
             spaces: Default::default(),
+            defaults: crate::features::Defaults::new(crate::companion()),
             cfg,
             look,
             accent,
