@@ -197,6 +197,9 @@ fn player(ui: &mut Ui) {
         ),
     ] {
         let r = button(i);
+        if on {
+            ui.p.fill(r, 12., c.accent.alpha(0.18));
+        }
         ui.p.icon(
             glyph,
             r,
@@ -210,7 +213,18 @@ fn player(ui: &mut Ui) {
             },
         );
         if let Some(cmd) = cmd {
-            ui.spot(r, label, 10., Act::Media(cmd));
+            let state = match cmd {
+                Cmd::Repeat(..) => match t.repeat {
+                    Some(1) => "One",
+                    Some(2) => "All",
+                    _ => "Off",
+                },
+                _ if on => "On",
+                _ => "Off",
+            };
+            let s = ui.spot(r, label, 10., Act::Media(cmd));
+            s.detail = state.into();
+            s.tip = Some(format!("{label} · {state}"));
         }
     }
     let progress = st.music.art.as_ref().map_or(if lyrics_on { 1. } else { 0. }, |v| v.value(std::time::Instant::now())).clamp(0., 1.02);

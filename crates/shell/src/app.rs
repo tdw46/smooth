@@ -227,6 +227,7 @@ pub struct App {
     pub(crate) visible: bool,
     /// The player whose sound moves the bars.
     listening: Option<String>,
+    watch_modes: bool,
     used: (String, i64),
     /// The last notification shown, and when.
     said: crate::features::RecentAlerts,
@@ -345,6 +346,7 @@ impl App {
             game: false,
             visible: true,
             listening: None,
+            watch_modes: false,
             used: (String::new(), util::now()),
             said: Default::default(),
             failed: 0,
@@ -567,6 +569,11 @@ impl App {
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let modes = home && matches!(self.st.music.tab, Some(crate::music::Tab::Art | crate::music::Tab::Lyrics));
+        if modes != self.watch_modes {
+            self.watch_modes = modes;
+            let _ = self.to.media.send(media::Cmd::Modes(modes));
+        }
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {

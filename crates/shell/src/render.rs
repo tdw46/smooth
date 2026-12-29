@@ -168,6 +168,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             });
             st.music.song = st.track.as_ref().and_then(crate::lyrics::Song::from);
             st.cfg.home.lyrics = name != "music-opt-in";
+            if let Some(track) = st.track.as_mut() {
+                track.shuffle = Some(name == "music-art");
+                track.repeat = Some(match name {
+                    "music-art" => 1,
+                    "music-lyrics" => 2,
+                    _ => 0,
+                });
+            }
             st.music.lyrics=Some(Ok(crate::lyrics::parse("[00:58.00]Out on the coast\n[01:05.00]Wait for the blue hour\n[01:14.00]Wait by the shore\n[01:21.00]Let the light find us by the sea\n[01:27.00]\n[01:32.00]A silver trail across the water\n[01:42.00]One last frame before we go")));
             st.players = ["MSEdge", "AppleMusic"]
                 .into_iter()
@@ -786,6 +794,39 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, bottom: bool) -> 
         }
     })?;
     Ok((pw, ph, px))
+}
+
+#[test]
+#[ignore = "requires a Windows graphics session"]
+fn native_music_actions() -> Result<()> {
+    use os::media::Cmd;
+    let _queue = unsafe {
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
+        CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?
+    };
+    let gfx = Gfx::new()?;
+    let mut st = demo(true, None, None);
+    let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080. };
+    for name in ["music-art", "music-lyrics"] {
+        pick(&mut st, name).unwrap();
+        for (current, next, detail) in [(0, 2, "Off"), (2, 1, "All"), (1, 0, "One")] {
+            let t = st.track.as_mut().unwrap();
+            t.repeat = Some(current);
+            t.shuffle = Some(current != 0);
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &What::Home);
+            gfx.offscreen(w as u32, h as u32, 1., |p| {
+                let out = view(p, &st, ctx, &What::Home, rect(0., 0., w, h));
+                for (cmd, state) in [(Cmd::Shuffle(1, current == 0), if current == 0 { "Off" } else { "On" }), (Cmd::Repeat(1, next), detail)] {
+                    let s = out.spots.iter().find(|s| matches!(s.act,Act::Media(c) if c==cmd)).unwrap();
+                    assert_eq!(s.detail, state);
+                    assert!(s.tip.as_ref().is_some_and(|tip| tip.ends_with(state)));
+                }
+                assert!(out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::Seek))));
+                assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::Music(crate::music::Action::Seek(1, _)))), name == "music-lyrics");
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// A made-up day, so that every view has something to show.
