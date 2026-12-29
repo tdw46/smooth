@@ -720,7 +720,7 @@ impl App {
             }
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
+                if self.panel() == Some(&What::Start) && self.st.pad.wants_files() && self.st.cfg.search.files && q.chars().count() >= 2 {
                     jobs::files(&self.link, q);
                 }
             }
@@ -1206,7 +1206,8 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
+                if st.pad.wants_files() && st.cfg.search.files && st.draft(Field::Search).trim() == q {
+                    st.pad.pending = false;
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
@@ -1530,7 +1531,7 @@ impl App {
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if self.st.pad.open || self.panel() != Some(&What::Start) {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -1908,6 +1909,7 @@ impl App {
                 self.request_desktop(crate::desktops::Request::Watch(true, self.st.cfg.general.size.factor()));
             }
             What::Start => {
+                self.st.pad.reset();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));

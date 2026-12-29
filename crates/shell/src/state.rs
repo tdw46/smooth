@@ -169,6 +169,7 @@ pub enum Claude {
 #[derive(Clone)]
 pub enum Act {
     Defaults(crate::features::Action),
+    Calculate(crate::calculator::Action),
     Desktop(u128),
     MissionWindow(isize, u32),
     NameDesktop(u128),
@@ -456,6 +457,7 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    pub pad: crate::calculator::Pad,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -552,6 +554,7 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
+            pad: Default::default(),
             results: vec![],
             clips: vec![],
             sort: Sort::All,

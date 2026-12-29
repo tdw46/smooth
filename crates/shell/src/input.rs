@@ -905,6 +905,16 @@ impl App {
         }
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
+        if f == Field::Search && self.panel() == Some(&What::Start) {
+            if c == '=' && (self.st.pad.open || self.st.draft(f).trim().is_empty()) {
+                return self.calculate(if self.st.pad.open { crate::calculator::Action::Equals } else { crate::calculator::Action::Open });
+            }
+            if self.st.pad.open {
+                self.st.pad.insert(self.st.drafts.entry(f).or_default(), c.encode_utf8(&mut [0; 4]));
+                self.edited(f);
+                return;
+            }
+        }
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
         self.dirty |= topic::EDIT;
         self.edited(f);
@@ -913,8 +923,21 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
+                if self.st.pad.open {
+                    self.st.pad.changed(&self.st.drafts.entry(f).or_default().text, smooth_platform::util::decimal_comma());
+                    self.dirty |= topic::SEARCH | topic::EDIT;
+                    return;
+                }
+                if self.st.draft(f).trim().is_empty() {
+                    self.st.pad.scope = Default::default();
+                }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
+                self.st.pad.pending = self.st.pad.wants_files() && self.st.cfg.search.files && self.st.draft(f).trim().chars().count() >= 2;
+                if self.st.pad.pending {
+                    self.later(Tick::Files, 120);
+                } else {
+                    self.cancel(Tick::Files);
+                }
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),
@@ -980,7 +1003,18 @@ impl App {
                 }
             }
         }
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let start = self.panel() == Some(&What::Start);
+        let searching = start && !self.st.pad.open && !self.st.draft(Field::Search).trim().is_empty();
+        if start && !menu {
+            use crate::calculator::{Action, Scope};
+            match k {
+                VK_K if ctrl && !win::held(VK_MENU) => return self.calculate(if self.st.pad.open { Action::Back } else { Action::Open }),
+                VK_ESCAPE if self.st.pad.open => return self.calculate(Action::Back),
+                VK_RETURN if self.st.pad.open && self.focus.is_none() => return self.calculate(Action::Enter),
+                VK_1 | VK_2 | VK_3 | VK_4 if searching && ctrl && !win::held(VK_MENU) => return self.calculate(Action::Filter(Scope::ITEMS[(k.0 - VK_1.0) as usize].0)),
+                _ => {}
+            }
+        }
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
@@ -1003,7 +1037,7 @@ impl App {
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = self.st.results.len();
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;

@@ -2,20 +2,49 @@
 
 /// `comma`: the user writes decimals with one, so `1,500` is one and a half. Everybody else means fifteen hundred.
 pub fn eval(src: &str, comma: bool) -> Option<f64> {
-    let s = src.trim().trim_end_matches('=');
+    parse(src, comma, false).ok().map(|a| a.value)
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    pub value: f64,
+    pub repeat: String,
+}
+
+pub fn calculate(src: &str, comma: bool) -> Result<Answer, &'static str> {
+    parse(src, comma, true)
+}
+
+fn parse(src: &str, comma: bool, explicit: bool) -> Result<Answer, &'static str> {
+    let s = src.trim().trim_end_matches('=').trim().replace('−', "-").replace('π', "pi");
+    let s = s.as_str();
     let s = if comma { s.to_string() } else { ungroup(s) };
     let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
-    if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
-        return None;
+    if !explicit && !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
+        return Err("Enter a calculation");
     }
     let whole: String = s.split_whitespace().collect();
     // A bare number is not a calculation.
-    if whole.parse::<f64>().is_ok() || !spaced(&s) {
-        return None;
+    if (!explicit && whole.parse::<f64>().is_ok()) || !spaced(&s) {
+        return Err("Check the expression");
     }
-    let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
-    let v = p.sum()?;
-    (p.i == p.c.len() && v.is_finite()).then_some(v)
+    let mut p = P { c: whole.chars().collect(), i: 0, depth: 0, repeat: None, zero: false };
+    let value = p.sum().filter(|_| p.i == p.c.len()).ok_or("Check the expression")?;
+    if p.zero {
+        return Err("Cannot divide by zero");
+    }
+    if !value.is_finite() {
+        return Err("No finite real result");
+    }
+    let repeat = p
+        .repeat
+        .map(|(start, implicit)| {
+            let mut tail = String::from(if implicit { "*" } else { "" });
+            tail.extend(&p.c[start..]);
+            tail
+        })
+        .unwrap_or_default();
+    Ok(Answer { value, repeat })
 }
 
 /// `5,000` → `5000`. What is not grouped in thousands stays as it is: `1,5`, `0,500`.
@@ -63,6 +92,8 @@ struct P {
     c: Vec<char>,
     i: usize,
     depth: u32,
+    repeat: Option<(usize, bool)>,
+    zero: bool,
 }
 
 impl P {
@@ -79,29 +110,41 @@ impl P {
         if self.depth > 64 {
             return None;
         }
-        let mut v = self.product()?;
+        let (mut v, _) = self.product()?;
         loop {
-            if self.eat('+') {
-                v += self.product()?
-            } else if self.eat('-') {
-                v -= self.product()?
-            } else {
+            let start = self.i;
+            let subtract = self.eat('-');
+            if !subtract && !self.eat('+') {
                 self.depth -= 1;
                 return Some(v);
             }
+            let (mut rhs, percent) = self.product()?;
+            if percent {
+                rhs *= v;
+            }
+            if self.depth == 1 {
+                self.repeat = Some((start, false));
+            }
+            v += if subtract { -rhs } else { rhs };
         }
     }
-    fn product(&mut self) -> Option<f64> {
+    fn product(&mut self) -> Option<(f64, bool)> {
         let mut v = self.unary()?;
+        let single = self.i;
         loop {
-            if self.eat('*') {
+            let start = self.i;
+            let implicit = self.peek() == Some('(');
+            if self.eat('*') || implicit {
                 v *= self.unary()?
             } else if self.eat('/') {
-                v /= self.unary()?
-            } else if self.peek() == Some('(') {
-                v *= self.unary()?
+                let divisor = self.unary()?;
+                self.zero |= divisor == 0.;
+                v /= divisor;
             } else {
-                return Some(v);
+                return Some((v, single == self.i && self.c[self.i - 1] == '%'));
+            }
+            if self.depth == 1 {
+                self.repeat = Some((start, implicit));
             }
         }
     }
@@ -120,6 +163,9 @@ impl P {
             b /= 100.0;
         }
         if self.eat('^') {
+            if self.depth == 1 {
+                self.repeat = Some((self.i - 1, false));
+            }
             self.depth += 1;
             if self.depth > 64 {
                 return None;
@@ -181,6 +227,19 @@ mod tests {
         ok("2+3*4-1", "13");
         ok("-2^2", "-4");
         ok("15% of 80", "12");
+        ok("80+15%", "92");
+        ok("80−15%", "68");
+        ok("80*15%", "12");
+        ok("80+15% of 20", "83");
+        ok("80+2*15%", "80.3");
+        ok("80+(2*5)%", "88");
+        assert!(calculate("1/0", false).is_err());
+        assert!(calculate("sqrt(-1)", false).is_err());
+        assert!(calculate("4+", false).is_err());
+        for (q, repeated) in [("2+3*4", "26"), ("10-2", "6"), ("50+10%", "60.5"), ("2(3)", "18"), ("10/2", "2.5"), ("2^3", "512")] {
+            let a = calculate(q, false).unwrap();
+            assert_eq!(show(calculate(&(show(a.value) + &a.repeat), false).unwrap().value), repeated);
+        }
         ok("1,5 * 2", "3");
         ok("0.1+0.2", "0.3");
         ok("sqrt(2)*10", "14.1421356237");

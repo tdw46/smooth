@@ -84,7 +84,8 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 - [x] [Reversible app motion](#reversible-app-motion) — interruptible dock springs and icon feedback for confirmed launches and closes.
 - [x] [Alt+Tab layouts](#alttab-layouts) — six views with shared selection, live previews and a native fallback.
 - [x] [Features](#features) — one page for the bar, Start, notifications and reversible Windows controls.
-- [ ] **Next milestone** — 3B · Search and calculator. Extend search, add a keypad and support reusable calculation history.
+- [x] [Search and calculator](#search-and-calculator) — filtered search, keyboard and keypad input, percentages, copy and reusable session history.
+- [ ] **Next milestone** — 3C · Music and volume. Extend playback controls and the session mixer with independent players and optional lyrics.
 
 ### Saved Spaces
 
@@ -133,6 +134,16 @@ Choose **Windows defaults → Review**. In a standalone session, Apply returns t
 **Verification** · `feature/bar-panels` at `96a10e3` builds on evaluation main `385a92c` for the shell bridge, switcher and window controls. Run `cargo test -p smooth-shell native_pill_controls -- --ignored` on a signed-in Windows desktop for drag ownership, hidden surfaces and panel fallback. Use `--render settings-features sample.png companion mission` with optional `more` or `review` for sample views. The prior evaluation executable is `smooth-before-ED427C76D78B.exe`.
 
 **Recovery checks** · In an isolated Explorer session, disable replacement while the cover timer is pending. Verify that a subsequent taskbar recreation leaves the original bar and auto-hide state intact. Exercise crash recovery with and without an available Explorer taskbar. Repeat after a Windows update. These checks remain outside the live companion test.
+
+### Search and calculator
+
+Open Start and type. Choose **All**, **Apps**, **Files** or **Settings** with the buttons or Ctrl+1 through Ctrl+4. Up and Down cycle across result pages. Settings includes Windows pages and Smooth preferences. File search uses the existing Windows index and respects the file search preference.
+
+Select the calculator beside search, press Ctrl+K or type = in an empty field. A calculation in ordinary search also gives a live answer. Enter copies the answer and leaves the keypad ready. Press = to calculate without copying. Repeat = to apply the last operation again. For example, 80 + 15% gives 92 and 15% of 80 gives 12. Escape or Back restores the previous query.
+
+Choose a history row to reuse its answer, or edit the expression with the pencil. Ans reuses the latest result. Clear removes all 32 possible history entries. AC resets only the input. The calculator works offline. History stays in memory until cleared or Smooth exits. Copied results are subject to your normal clipboard history settings.
+
+**Verification** · `feature/search-calculator` at `933ceb4` builds on evaluation main `6fb3a06` for the shared glass, Start panel and shell controls. Run `cargo test -p smooth-shell native_pill_controls -- --ignored` on a signed-in Windows desktop to check the glass surfaces, keypad and history hit targets in both panel modes with normal and reduced motion. Use `--render calculator sample.png`, `search-math`, `search-settings`, `search-files` or `search-apps` for demo views. The prior evaluation executable is `smooth-before-C95CB8BE1C50.exe`.
 
 ### Review order
 

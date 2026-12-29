@@ -1,4 +1,5 @@
 //! Start and search are one panel: typing turns the first into the second.
+use crate::calculator::{Action, Scope};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -33,11 +34,14 @@ fn searching(st: &State) -> bool {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.pad.open {
+        return (728.0f32.min(ctx.w - 24.), 494.0f32.min(ctx.h - 54.));
+    }
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        let list = st.results.iter().map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
+        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 60.0 + list + 12.0 + 20.0 + PAD);
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
@@ -50,7 +54,15 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    let top = a.cut_top(48.0);
+    if st.pad.open {
+        return super::calculator::draw(ui, a);
+    }
+    let mut top = a.cut_top(48.0);
+    let calc = top.cut_right(48.);
+    top.cut_right(8.);
+    ui.p.fill(calc, 14., c.accent.alpha(0.18));
+    ui.p.icon(g::CALC, calc, 20., if c.dark { c.accent.mix(c.text, 0.28) } else { c.text });
+    ui.spot(calc, "Calculator", 14., Act::Calculate(Action::Open)).tip = Some("Calculator   Ctrl+K".into());
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
     if searching(st) {
@@ -100,6 +112,9 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
 }
 
 pub fn body(ui: &mut Ui) {
+    if ui.st.pad.open {
+        return super::calculator::body(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
@@ -136,10 +151,65 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+fn picture(ui: &Ui, h: &Hit, r: Rect, preview: bool) {
+    let (glyph, tint) = match &h.icon {
+        IconRef::File(path) => {
+            let full = preview.then(|| ui.st.icon(&format!("preview:{path}"))).flatten();
+            if let Some(image) = full.or_else(|| ui.st.icon(path)) {
+                ui.p.image_fit(&image, r, 1.);
+                return;
+            }
+            if h.kind == tr("Folder") {
+                (g::FOLDER, 0xb4a4ff)
+            } else {
+                let ext = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+                match ext.as_str() {
+                    "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" => (g::PICTURE, 0xffaa85),
+                    "csv" | "xls" | "xlsx" | "ods" => (g::FILE, 0x72e3bf),
+                    _ => (g::FILE, 0x8dc7ff),
+                }
+            }
+        }
+        IconRef::Glyph(glyph) if h.kind == tr("Settings") => {
+            let tone = match *glyph {
+                g::WINDOW | g::SCREEN | g::POWER => 0xb6a4ff,
+                g::KEYBOARD | g::SPEAKER => 0x75e2c1,
+                g::APPS | g::DISK | g::BELL => 0xffb587,
+                _ => 0x8dc7ff,
+            };
+            (*glyph, tone)
+        }
+        _ => return ui.picture(&h.icon, r),
+    };
+    let tint = smooth_core::color::rgb(tint);
+    let ink = if ui.c.dark { tint } else { tint.mix(ui.c.text, 0.50) };
+    let tile = r.center(r.h, r.h);
+    ui.p.fill(tile, r.h * 0.28, ink.alpha(0.15));
+    ui.p.icon(glyph, tile, r.h * 0.56, ink);
+}
+
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let mut filters = a.cut_top(36.);
+    let page = st.selected / ROWS;
+    let pages = st.results.len().div_ceil(ROWS);
+    if pages > 1 {
+        let mut nav = filters.cut_right(132.);
+        filters.cut_right(8.);
+        let previous = (page + pages - 1) % pages;
+        let next = (page + 1) % pages;
+        ui.icon_button(nav.cut_left(36.), g::LEFT, "Previous results", Act::Calculate(Action::Select(previous * ROWS)));
+        ui.icon_button(nav.cut_right(36.), g::RIGHT, "Next results", Act::Calculate(Action::Select(next * ROWS)));
+        ui.center(&format!("{} / {}", page + 1, pages), nav, 12.5, 600, c.dim);
+    }
+    ui.segments(filters, &Scope::ITEMS.map(|(scope, label)| (label.into(), scope == st.pad.scope, Act::Calculate(Action::Filter(scope)))));
+    a.cut_top(12.);
     let mut foot = a.cut_bottom(20.0);
-    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
+    let chosen = st.results.get(st.selected);
+    let copying = chosen.is_some_and(|h| matches!(h.act, Act::Calculate(Action::Enter)));
+    let primary = if copying { tr("Copy") } else { tr("Open") };
+    let shortcut = if chosen.is_some_and(|h| h.more.iter().any(|m| matches!(m.2, Act::Admin(_)))) { ("Ctrl + Enter", tr("As administrator")) } else { ("Ctrl + K", "Calculator") };
+    for (key, what) in [("Enter", primary), shortcut, ("↑ ↓", tr("Choose")), ("Ctrl + 1–4", "Filter"), ("Esc", "Clear")] {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
         ui.p.fill(k, 6.0, c.track);
@@ -149,13 +219,19 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
     a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
-    a.cut_right(14.0);
     if st.results.is_empty() {
-        ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
+        let (title, hint) = match st.pad.scope {
+            Scope::Files if st.pad.pending => ("Searching files…", st.draft(Field::Search)),
+            Scope::Files if !st.cfg.search.files => ("File search is off", "Enable it in Settings → Start and search"),
+            Scope::Files if st.draft(Field::Search).trim().chars().count() < 2 => ("Search files", "Type at least two characters"),
+            _ => (tr("Nothing found"), st.draft(Field::Search)),
+        };
+        ui.empty(a, g::SEARCH, title, hint);
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
+    let mut side = a.cut_right(a.w * 0.4);
+    a.cut_right(14.0);
+    for (i, h) in st.results.iter().enumerate().skip(page * ROWS).take(ROWS) {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
@@ -169,7 +245,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
             _ => Act::None,
         };
         let mut r = q.inset(10.0, 0.0);
-        ui.picture(&h.icon, r.cut_left(30.0).center(28.0, 28.0));
+        picture(ui, h, r.cut_left(30.0).center(28.0, 28.0), false);
         r.cut_left(12.0);
         let w = ui.p.measure(h.kind, 11.5, 400) + 4.0;
         ui.right(h.kind, r.cut_right(w), 11.5, 400, c.faint);
@@ -184,12 +260,21 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
+    if copying {
+        let mut head = side.cut_top(32.);
+        ui.p.icon(g::CALC, head.cut_left(28.), 17., c.accent);
+        ui.text("Calculator", head, 14., 600, c.text);
+        side.cut_top(14.);
+        ui.text(&h.sub, side.cut_top(24.), 15., 400, c.dim);
+        ui.text(&h.title, side.cut_top(52.), 32., 600, c.text);
+        ui.button(side.cut_bottom(38.), Some(g::CALC), "Open keypad", Kind::Normal, Act::Calculate(Action::Open));
+        side.cut_bottom(8.);
+        ui.button(side.cut_bottom(38.), Some(g::COPY), "Copy result", Kind::Primary, Act::Calculate(Action::Enter));
+        return;
+    }
     let file = matches!(h.icon, IconRef::File(_));
     let pic = side.cut_top(if file { 76.0 } else { 62.0 });
-    match &h.icon {
-        IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
-        i => ui.picture(i, pic.center(58.0, 58.0)),
-    }
+    picture(ui, h, if file { pic.center(110., 72.) } else { pic.center(58., 58.) }, true);
     side.cut_top(10.0);
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
