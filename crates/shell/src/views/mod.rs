@@ -171,6 +171,7 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::LayoutShelf(_) => ("layouts".into(), String::new()),
+        What::Home if matches!(st.music.tab, Some(crate::music::Tab::Art | crate::music::Tab::Lyrics)) => ("music".into(), "stage".into()),
         What::Home if st.music.tab.is_some() => ("music".into(), format!("{:?}", st.music.tab)),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),

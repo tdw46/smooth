@@ -95,7 +95,21 @@ pub fn parse(src: &str) -> Vec<Line> {
     if rows.iter().all(|r| r.text.is_empty()) {
         rows.clear();
     }
-    rows
+    let mut timed: Vec<Line> = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        if let Some(last) = timed.last() {
+            if last.text != "..." && !row.text.is_empty() && row.ms - last.ms >= 12000 {
+                timed.push(Line { ms: last.ms + 6000, text: "...".into() });
+            }
+        } else if row.ms >= 4000 {
+            timed.push(Line { ms: 0, text: "...".into() });
+        }
+        if row.text.is_empty() {
+            row.text = "...".into();
+        }
+        timed.push(row);
+    }
+    timed
 }
 
 pub fn index(lines: &[Line], now: f64) -> Option<usize> {
@@ -105,6 +119,11 @@ pub fn index(lines: &[Line], now: f64) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shows_intro_gaps_and_explicit_silences() {
+        let lines = parse("[00:04.0]one\n[00:19]two\n[00:22.0]");
+        assert_eq!(lines.iter().map(|l| (l.ms, l.text.as_str())).collect::<Vec<_>>(), [(0, "..."), (4000, "one"), (10000, "..."), (19000, "two"), (22000, "...")]);
+    }
     #[test]
     fn timestamps_support_offsets_multiple_tags_and_seeking_backwards() {
         let rows = parse("[ar:Demo]\n[00:06.30][00:02.340]Second\n[00:01.2]First\n[00:08.00]\n[offset:+100]\n[90:61]Invalid");

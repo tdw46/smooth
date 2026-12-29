@@ -158,16 +158,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.apps[0].target = r"C:\Programs\rustyfiles\current\rustyfiles.exe".into();
             return Some(vec![]);
         }
-        "music-lyrics" | "music-players" | "music-volume" | "music-opt-in" => {
+        "music-art" | "music-lyrics" | "music-players" | "music-volume" | "music-opt-in" => {
             use crate::music::Tab;
             st.music.tab = Some(match name {
+                "music-art" => Tab::Art,
                 "music-players" => Tab::Players,
                 "music-volume" => Tab::Mixer,
                 _ => Tab::Lyrics,
             });
             st.music.song = st.track.as_ref().and_then(crate::lyrics::Song::from);
             st.cfg.home.lyrics = name != "music-opt-in";
-            st.music.lyrics=Some(Ok(crate::lyrics::parse("[00:58.00]Out on the coast\n[01:05.00]Wait for the blue hour\n[01:14.00]Hold the camera steady\n[01:21.00]Let the light find us here\n[01:32.00]A silver trail across the water\n[01:42.00]One last frame before we go")));
+            st.music.lyrics=Some(Ok(crate::lyrics::parse("[00:58.00]Out on the coast\n[01:05.00]Wait for the blue hour\n[01:14.00]Wait by the shore\n[01:21.00]Let the light find us by the sea\n[01:27.00]\n[01:32.00]A silver trail across the water\n[01:42.00]One last frame before we go")));
             st.players = ["MSEdge", "AppleMusic"]
                 .into_iter()
                 .enumerate()
@@ -884,6 +885,8 @@ pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> Sta
         can_next: true,
         can_prev: true,
         can_seek: true,
+        shuffle: Some(false),
+        repeat: Some(0),
         sources: 2,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };

@@ -682,6 +682,7 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::Seek => {
+                self.st.music.browse = None;
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
                     self.dirty |= topic::MEDIA;
@@ -766,6 +767,11 @@ impl App {
                 return;
             }
             _ => {}
+        }
+        if self.st.music.tab == Some(crate::music::Tab::Lyrics) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Home)) {
+            self.music_action(crate::music::Action::Browse(delta));
+            self.hover = None;
+            return;
         }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {

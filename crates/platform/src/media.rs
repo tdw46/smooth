@@ -28,6 +28,8 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    pub shuffle: Option<bool>,
+    pub repeat: Option<i32>,
     /// How many apps offer something to play.
     pub sources: usize,
 }
@@ -50,6 +52,8 @@ impl PartialEq for Track {
         same_cover
             && self.key == o.key
             && self.rate == o.rate
+            && self.shuffle == o.shuffle
+            && self.repeat == o.repeat
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
             && (self.now() - o.now()).abs() < 0.30
@@ -68,6 +72,8 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(u64, f64),
+    Shuffle(u64, bool),
+    Repeat(u64, i32),
     Current(u64, Button),
     /// Follow the next app that has something to play.
     Select(u64),
@@ -212,10 +218,11 @@ fn read(s: &Session, key: u64, song: &(String, String, Option<Arc<Pixels>>), sou
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
     let rate = i.PlaybackRate().and_then(|r| r.Value()).unwrap_or(1.).clamp(0.05, 8.);
+    let app = s.SourceAppUserModelId()?.to_string();
     Ok(Track {
         key,
         rate,
-        app: s.SourceAppUserModelId()?.to_string(),
+        app: app.clone(),
         title: song.0.clone(),
         artist: song.1.clone(),
         cover: song.2.clone(),
@@ -225,7 +232,9 @@ fn read(s: &Session, key: u64, song: &(String, String, Option<Arc<Pixels>>), sou
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
-        can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        can_seek: (c.IsPlaybackPositionEnabled()? || app.to_ascii_lowercase().contains("applemusic")) && end > 0.0,
+        shuffle: c.IsShuffleEnabled().unwrap_or(false).then(|| i.IsShuffleActive().and_then(|r| r.Value()).unwrap_or(false)),
+        repeat: c.IsRepeatEnabled().unwrap_or(false).then(|| i.AutoRepeatMode().and_then(|r| r.Value()).map_or(0, |v| v.0)),
         sources,
     })
 }
@@ -320,6 +329,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Current(key, button) if key == current_key => Transport::press(s, button),
+                    Cmd::Shuffle(key, b) if key == current_key => s.TryChangeShuffleActiveAsync(b).map(|_| ()),
+                    Cmd::Repeat(key, m) if key == current_key => s.TryChangeAutoRepeatModeAsync(windows::Media::MediaPlaybackAutoRepeatMode(m)).map(|_| ()),
                     Cmd::Seek(key, t) if key == current_key => {
                         s.GetTimelineProperties().and_then(|line| line.StartTime()).and_then(|start| s.TryChangePlaybackPositionAsync(start.Duration + (t * TICKS) as i64)).map(|_| ())
                     }
