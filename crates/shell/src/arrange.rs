@@ -20,13 +20,17 @@ use smooth_platform::{
 };
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, HTCAPTION, HTSIZE, HTSIZEFIRST, HTSIZELAST, SM_SWAPBUTTON};
 
 fn down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key.0 as i32) < 0 }
 }
-fn pressed() -> bool {
-    down(if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON })
+fn drag_button() -> Option<VIRTUAL_KEY> {
+    let mut buttons = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2];
+    if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        buttons.swap(0, 1);
+    }
+    buttons.into_iter().find(|&button| down(button))
 }
 
 #[derive(Default)]
@@ -54,10 +58,34 @@ impl Sizes {
 
 pub struct Pull {
     caption: bool,
+    button: VIRTUAL_KEY,
+    probe: Option<Tile>,
+    alt: bool,
     h: isize,
     at: (i32, i32),
     start: Instant,
     normal: Option<(f32, f32)>,
+}
+
+fn resize_hit(hit: Option<u32>) -> bool {
+    matches!(hit, Some(HTSIZE | HTSIZEFIRST..=HTSIZELAST))
+}
+
+#[derive(Debug, PartialEq)]
+enum ClientDrag {
+    Waiting,
+    Moving,
+    Resizing,
+}
+
+fn client_drag(start: Rect, now: Rect) -> ClientDrag {
+    if start.w != now.w || start.h != now.h {
+        ClientDrag::Resizing
+    } else if start.x != now.x || start.y != now.y {
+        ClientDrag::Moving
+    } else {
+        ClientDrag::Waiting
+    }
 }
 
 fn seam(m: &util::Monitor, at: (i32, i32)) -> Option<(i32, i32)> {
@@ -210,6 +238,7 @@ impl Adaptive {
 
 pub struct Drag {
     tile: Tile,
+    button: VIRTUAL_KEY,
     adaptive: Option<Adaptive>,
     divider: Option<Divider>,
     alt: bool,
@@ -223,14 +252,14 @@ pub struct Drag {
 }
 
 impl Drag {
-    fn new(tile: Tile, at: (i32, i32), motion: Motion, now: Instant) -> Self {
+    fn new(tile: Tile, at: (i32, i32), button: VIRTUAL_KEY, motion: Motion, now: Instant) -> Self {
         let r = tile.original;
         let hold = (((at.0 as f32 - r.x) / r.w).clamp(0., 1.), (at.1 as f32 - r.y).clamp(0., r.h));
         let mut shrink = Animated::new(1.);
         if tile.window.live_resize() {
             shrink.go(now, 0.78, motion.follow());
         }
-        Self { tile, adaptive: None, divider: None, alt: false, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
+        Self { tile, button, adaptive: None, divider: None, alt: false, restore: (r.w, r.h), screen: tile.window.monitor(), released: None, hold, shrink, pending: None, owned: false }
     }
     fn frame(&self, at: (i32, i32), factor: f32) -> Rect {
         let (w, h) = self.tile.compact(factor);
@@ -321,19 +350,36 @@ impl App {
 
     pub fn begin_title_drag(&mut self, h: isize, at: (i32, i32)) {
         self.glides.retain(|g| g.window.h != h);
-        if self.run.trial || self.run.hands_off || self.game || self.drag_window.is_some() || self.shown.cargo.is_some() || !pressed() || down(VK_SHIFT) || wins::foreground() != h {
+        if self.run.trial || self.run.hands_off || self.game || self.drag_window.is_some() || self.shown.cargo.is_some() || wins::foreground() != h {
             return;
         }
+        let Some(button) = drag_button() else { return };
         self.cancel_layout();
         let normal = Tile::maximized_size(h);
-        self.pulling = Some(Pull { h, at, start: Instant::now(), normal, caption: normal.is_some() && Movable::caption_at(h, at) });
+        self.pulling = Some(Pull { h, at, button, start: Instant::now(), normal, caption: normal.is_some() && Movable::caption_at(h, at), probe: None, alt: down(VK_MENU) });
         self.pull_caption();
     }
 
     fn pull_caption(&mut self) {
-        let Some(p) = self.pulling.take() else { return };
-        if !pressed() || down(VK_ESCAPE) || down(VK_SHIFT) || wins::foreground() != p.h || p.start.elapsed() > Duration::from_millis(650) {
+        let Some(mut p) = self.pulling.take() else { return };
+        if !down(p.button) || down(VK_ESCAPE) || wins::foreground() != p.h || self.game || (p.probe.is_none() && p.start.elapsed() > Duration::from_millis(650)) {
             return;
+        }
+        p.alt |= down(VK_MENU);
+        if let Some(first) = p.probe {
+            let Some((w, now)) = first.window.current() else { return };
+            if w.native_loop() != Some(true) {
+                return;
+            }
+            match client_drag(first.original, now) {
+                ClientDrag::Resizing => return,
+                ClientDrag::Waiting => {
+                    self.pulling = Some(p);
+                    self.after(Tick::TitleDrag, 8);
+                    return;
+                }
+                ClientDrag::Moving => {}
+            }
         }
         let at = util::cursor();
         let display = util::monitor_at(at.0, at.1);
@@ -345,13 +391,13 @@ impl App {
             return;
         }
         let Some(tile) = Tile::capture(p.h, m.id, m.scale).or_else(|| {
-            let id = util::monitor_at(p.at.0, p.at.1);
+            let id = p.probe.map_or_else(|| util::monitor_at(p.at.0, p.at.1), |t| t.window.monitor());
             if id == display {
                 return None;
             }
             Tile::capture(p.h, id, m.scale)
         }) else {
-            if p.caption || p.start.elapsed() < Duration::from_millis(100) {
+            if p.probe.is_none() && (p.caption || p.start.elapsed() < Duration::from_millis(100)) {
                 self.pulling = Some(p);
                 self.after(Tick::TitleDrag, 12);
             }
@@ -359,10 +405,21 @@ impl App {
         };
         let w = tile.window;
         let mut divider = None;
-        let grip = if w.caption(at) {
+        let hit = if p.probe.is_none() { Movable::hit_at(p.h, at) } else { None };
+        let grip = if let Some(first) = p.probe {
+            if !first.window.same_app(w) || client_drag(first.original, tile.original) != ClientDrag::Moving {
+                return;
+            }
             at
-        } else if p.caption || (p.at != at && w.caption(p.at)) {
+        } else if hit == Some(HTCAPTION) {
+            at
+        } else if p.caption || (!resize_hit(hit) && p.at != at && w.caption(p.at)) {
             p.at
+        } else if !resize_hit(hit) && w.native_loop() == Some(true) {
+            p.probe = Some(tile);
+            self.pulling = Some(p);
+            self.after(Tick::TitleDrag, 8);
+            return;
         } else {
             let gap = (8. * m.scale).round();
             let work = wins::work_area(&m, self.st.cfg.bar.edge == Edge::Top, self.screen(display).map_or(0, |s| s.band_height()));
@@ -396,14 +453,14 @@ impl App {
             }
             p.at
         };
-        if divider.is_none() && !self.st.cfg.bar.title_snap && !down(VK_MENU) {
+        if divider.is_none() && !self.st.cfg.bar.title_snap && !p.alt {
             if w.native_loop() == Some(true) {
                 self.pulling = Some(Pull { caption: true, start: Instant::now(), ..p });
                 self.after(Tick::TitleDrag, 16);
             }
             return;
         }
-        if !pressed() {
+        if !down(p.button) {
             return;
         }
         if !w.handoff() && !(p.caption && w.native_loop() == Some(false)) {
@@ -413,9 +470,9 @@ impl App {
             }
             return;
         }
-        let mut drag = Drag::new(tile, grip, self.motion, Instant::now());
+        let mut drag = Drag::new(tile, grip, p.button, self.motion, Instant::now());
         drag.divider = divider;
-        drag.alt = down(VK_MENU);
+        drag.alt = p.alt;
         if let Some(size) = self.snap_sizes.get(w).or(p.normal) {
             drag.restore = size;
         }
@@ -539,7 +596,7 @@ impl App {
             self.rollback_layout(&mut d);
             return self.outline(None);
         };
-        let held = pressed() && d.released.is_none();
+        let held = down(d.button) && d.released.is_none();
         let at = if held { util::cursor() } else { d.released.get_or_insert_with(|| (util::cursor(), now)).0 };
         let cancel = down(VK_ESCAPE) || wins::foreground() != w.h || self.game;
         let native = w.native_loop() != Some(false);
@@ -661,6 +718,27 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn custom_grips_can_move_but_resize_edges_stay_dividers() {
+        use windows::Win32::UI::WindowsAndMessaging::{HTCLIENT, HTNOWHERE};
+        for hit in [None, Some(HTCLIENT), Some(HTNOWHERE), Some(HTCAPTION)] {
+            assert!(!resize_hit(hit));
+        }
+        assert!(resize_hit(Some(HTSIZE)));
+        for edge in HTSIZEFIRST..=HTSIZELAST {
+            assert!(resize_hit(Some(edge)));
+        }
+    }
+    #[test]
+    fn client_move_requires_translation_without_resize() {
+        let r = rect(-980., 80., 770., 490.);
+        assert_eq!(client_drag(r, r), ClientDrag::Waiting);
+        assert_eq!(client_drag(r, rect(-978., 80., 770., 490.)), ClientDrag::Moving);
+        assert_eq!(client_drag(r, rect(-980., 77., 770., 490.)), ClientDrag::Moving);
+        assert_eq!(client_drag(r, rect(-980., 80., 780., 490.)), ClientDrag::Resizing);
+        assert_eq!(client_drag(r, rect(-970., 80., 760., 490.)), ClientDrag::Resizing);
+        assert_eq!(client_drag(r, rect(-980., 90., 770., 480.)), ClientDrag::Resizing);
+    }
+    #[test]
     #[ignore = "requires a signed-in Windows desktop"]
     fn native_open_close_and_drag() {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -699,7 +777,7 @@ mod tests {
         assert!(!Tile::restore_maximized(tile.window.h, pid));
         assert!(!tile.window.caption((at.0, tile.original.cy() as i32)));
         let start = Instant::now();
-        let mut drag = Drag::new(tile, at, Motion::default(), start);
+        let mut drag = Drag::new(tile, at, VK_LBUTTON, Motion::default(), start);
         let mut count = 0;
         let mut last = tile.original;
         while start.elapsed() < Duration::from_millis(430) {

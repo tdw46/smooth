@@ -571,10 +571,15 @@ impl Movable {
         Self::caption_at(self.h, at)
     }
 
-    pub fn caption_at(h: isize, (x, y): (i32, i32)) -> bool {
+    pub fn caption_at(h: isize, at: (i32, i32)) -> bool {
+        Self::hit_at(h, at) == Some(HTCAPTION)
+    }
+
+    pub fn hit_at(h: isize, (x, y): (i32, i32)) -> Option<u32> {
         let mut hit = 0;
         let point = LPARAM(((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize);
-        unsafe { SendMessageTimeoutW(hwnd(h), WM_NCHITTEST, WPARAM(0), point, SMTO_BLOCK | SMTO_ABORTIFHUNG, 20, Some(&mut hit)).0 != 0 && hit == HTCAPTION as usize }
+        let ok = unsafe { SendMessageTimeoutW(hwnd(h), WM_NCHITTEST, WPARAM(0), point, SMTO_BLOCK | SMTO_ABORTIFHUNG, 20, Some(&mut hit)).0 != 0 };
+        ok.then_some(hit as u32)
     }
 
     pub fn handoff(self) -> bool {
