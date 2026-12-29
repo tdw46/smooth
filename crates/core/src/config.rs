@@ -17,6 +17,7 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(Tiling { Desk, Rails, Rows });
+choice!(SwitcherLayout { Grid, Carousel, Ribbon, List, Spatial, Stack });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -173,6 +174,7 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    pub switcher_layout: SwitcherLayout,
     pub mission_control: bool,
     pub resume_session: bool,
     pub media_keys: bool,
@@ -342,6 +344,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            switcher_layout: SwitcherLayout::Grid,
             mission_control: false,
             resume_session: false,
             media_keys: true,
@@ -552,6 +555,17 @@ mod tests {
         assert!(!saved.bar.magnify);
     }
 
+    #[test]
+    fn switcher_layout_survives_native_handoff() {
+        let mut c = Config::parse("[general]\nalt_tab = false");
+        assert_eq!(c.general.switcher_layout, SwitcherLayout::Grid);
+        for &layout in SwitcherLayout::ALL {
+            c.general.switcher_layout = layout;
+            let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+            assert_eq!(saved.general.switcher_layout, layout);
+            assert!(!saved.general.alt_tab);
+        }
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -82,7 +82,8 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 - [x] [Saved Spaces](#saved-spaces) — nine named slots with explicit destinations, local storage and spring recall.
 - [x] [Resume previous session](#resume-previous-session) — opt-in local snapshots and explicit restore.
 - [x] [Reversible app motion](#reversible-app-motion) — interruptible dock springs and icon feedback for confirmed launches and closes.
-- [ ] **Next milestone** — Switcher. Offer six layouts with shared selection, navigation and a native Alt+Tab option.
+- [x] [Alt+Tab layouts](#alttab-layouts) — six views with shared selection, live previews and a native fallback.
+- [ ] **Next milestone** — 3A · Bar, Start and notifications. Review current behavior and add the Features page.
 
 ### Saved Spaces
 
@@ -111,6 +112,16 @@ Click a single-window app in the dock again during minimize or restore to turn t
 When a dock launch produces one identifiable new window on the same display, its icon springs toward that window. For a regular close requested through Smooth, the icon travels back only after the window is gone. A prompt, disabled owner, timeout or uncertain match cancels the cue. The app owns its save dialog and native open and close behavior. Smooth never ends a process for an animation. Reduced motion skips these effects.
 
 **Verification** · Feature commit `4cbdd51` on `feature/app-transitions` depends on the dock and shell integrations in evaluation main `d7ef797`. Formatting, strict Clippy, the workspace suite and three native compositor checks passed. Run `cargo test -p smooth-shell native_dock_reversal -- --ignored` in a signed-in Windows session. The fixture disables a disposable owner to simulate a save prompt and closes it normally afterward. A real unsaved document remains untested. Render sample frames with `--render dock-launch launch.png elapsed=75` and `--render dock-close close.png elapsed=86`. The prior evaluation binary is `smooth-before-23890566B89E.exe`.
+
+### Alt+Tab layouts
+
+Open **Settings → Shortcuts → Alt+Tab**. Choose Grid for equal cards, Carousel for a large current preview, Ribbon for a horizontal strip, List for compact rows, Spatial map for relative desktop positions or Stack for one large preview and the next few windows. Grid is the default. Turn off Alt+Tab to give the shortcut back to Windows without losing the layout.
+
+With Alt held, press Tab or Shift+Tab to move through all windows. Press F6 to change and save the layout without losing the current selection or filter. Type to search, use 1–9 with an empty filter, release Alt to switch or press Escape to cancel. Arrows follow the window positions in Spatial map. Delete asks the selected window to close. The × button keeps the existing per-app End task or Close action shown in its tooltip.
+
+The glass follows the bar material settings and reduced motion skips springs. Large sets page with the selection. Hover keeps preview positions stable. Spatial map samples window bounds once per opening and uses Grid if the previews would be too small for controls.
+
+**Verification** · `feature/switcher-search` at `0156b70` builds on evaluation main `aefb397` for shared glass, motion and safe close handling. Run `cargo test -p smooth-shell switcher_reopens_during_its_spring -- --ignored` on a signed-in Windows desktop. This exercises all layouts with a real offscreen window. Use `--render switcher sample.png layout=carousel` for demo previews. The other layout values are `grid`, `ribbon`, `list`, `spatial` and `stack`. The prior evaluation executable is `smooth-before-F22AF8E5DF7C.exe`.
 
 ### Review order
 

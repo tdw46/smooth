@@ -608,6 +608,11 @@ mod tests {
         let v = run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);
         assert_eq!(v[1].key, Some(Key::Switch(false)));
         let on = On { switching: true, ..ALL };
+        let cycle = run(&mut m, &on, &[(VK_F6.0, true), (VK_F6.0, false)]);
+        assert_eq!(cycle[0].key, Some(Key::SwitchKey(VK_F6.0)));
+        assert!(cycle[0].swallow && cycle[1].swallow);
+        let native = run(&mut Machine::default(), &On { alt_tab: false, ..ALL }, &[(ALT, true), (TAB, true)]);
+        assert!(!native[1].swallow && native[1].key.is_none());
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });

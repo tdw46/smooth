@@ -452,6 +452,9 @@ impl Overlay {
         if overview {
             panel = shown.panel.clone();
         }
+        if panel.as_ref().is_some_and(|p| p.what == What::Switcher) && !self.sheet.as_ref().is_some_and(|s| s.what == What::Switcher) {
+            self.thumbs.clear();
+        }
         let was_overview = self.sheet.as_ref().is_some_and(|s| s.what == What::Overview);
         if dirty == views::topic::SHELF
             && st.shelf.mode == crate::shelf::Mode::Browse
@@ -1239,6 +1242,12 @@ impl Overlay {
     /// cannot travel with it: they go when it sets out, and come when it is there.
     fn pictures(&mut self, motion: Motion) {
         let list = self.wanted_pictures();
+        if self.sheet.as_ref().is_some_and(|s| s.what == What::Switcher) {
+            self.thumbs_at = None;
+            self.thumbs_for.clear();
+            self.thumbs.switcher(&list, 9. * self.scale, motion.follow());
+            return;
+        }
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
         let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
@@ -2274,6 +2283,31 @@ mod tests {
         }
         st.switch.truncate(4);
         assert!(!st.switch.is_empty());
+        let sample = unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let w = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                windows::core::w!("STATIC"),
+                windows::core::w!("Switcher fixture"),
+                WS_OVERLAPPEDWINDOW,
+                -12500,
+                -12500,
+                640,
+                420,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+            smooth_platform::util::id(w)
+        };
+        let old = st.switch[0];
+        st.switch[0] = sample;
+        st.wins.iter_mut().find(|w| w.hwnd == old).unwrap().hwnd = sample;
+        let owner = st.owner.remove(&old).unwrap();
+        st.owner.insert(sample, owner);
         let mut overlay = Overlay::new(&gfx, &st, &m).unwrap();
         overlay.restyle(&st, Motion::default(), false, None).unwrap();
         let memory = Shown { panel: Some(Panel { what: What::Widget(Island::Memory), monitor: m.id, from: rect(100., 540., 100., 36.) }), ..Default::default() };
@@ -2294,14 +2328,27 @@ mod tests {
         overlay.thumbs.spring_in((100., 100.), 0.8, motion.switcher().unwrap()).unwrap();
         assert!(overlay.thumbs.healthy());
         overlay.thumbs.reset_scale();
-        for motion in [motion, motion, Motion { reduced: true, ..motion }] {
-            overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
-            let sheet = overlay.sheet.as_ref().unwrap();
-            assert_eq!(sheet.what, What::Switcher);
-            assert!(sheet.rect.w > 0. && sheet.rect.h > 0.);
-            overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
-            assert!(overlay.sheet.is_none());
+        for &layout in smooth_core::config::SwitcherLayout::ALL {
+            st.cfg.general.switcher_layout = layout;
+            for motion in [motion, motion, Motion { reduced: true, ..motion }] {
+                overlay.refresh(&st, motion, &shown, u32::MAX).unwrap();
+                let sheet = overlay.sheet.as_ref().unwrap();
+                assert_eq!(sheet.what, What::Switcher);
+                assert!(sheet.rect.w > 0. && sheet.rect.h > 0.);
+                assert!(sheet.glass.has_optics());
+                st.selected = 0;
+                overlay.refresh(&st, motion, &shown, views::topic::VIEW).unwrap();
+                let list = overlay.wanted_pictures();
+                assert!(list.iter().any(|v| v.0 == st.switch[st.selected]));
+                assert!(overlay.thumbs.shows(&list));
+                assert!(overlay.thumbs.any(&[(sample, Rect::default())]));
+                st.selected = 1;
+                overlay.refresh(&st, motion, &shown, views::topic::VIEW).unwrap();
+                overlay.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
+                assert!(overlay.sheet.is_none());
+            }
         }
+        win::destroy(sample);
     }
 
     #[test]

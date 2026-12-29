@@ -152,6 +152,7 @@ fn curve_until(tree: &Tree, start: f32, end: f32, spring: smooth_motion::Spring,
 #[derive(Clone, Copy)]
 pub enum Travel {
     Open,
+    Switch,
     Return(f32),
     Depart(f32, f32),
     Arrive(f32),
@@ -330,6 +331,16 @@ impl Thumbs {
                 let shifted = |q: (f32, f32, f32), x: f32| (q.0 * 0.84, q.1 + x + current.w * 0.08, q.2 + current.h * 0.08);
                 let picker = |progress: f32| (pic.k, current.x, current.y - PICKER_LIFT * (1. - progress));
                 let (start, end, fade) = match way {
+                    Travel::Switch => {
+                        let dest = (pic.k, current.x, current.y);
+                        let (k, prev) = fit(home, pic.natural);
+                        let nearby = original.is_some() && (prev.cx() - current.cx()).abs() < current.w.max(prev.w) * 1.30 && (prev.cy() - current.cy()).abs() < current.h.min(prev.h) * 0.35;
+                        if nearby {
+                            ((k, prev.x, prev.y), dest, None)
+                        } else {
+                            ((pic.k * 0.91, current.x + current.w * 0.045, current.y + current.h * 0.045), dest, Some((0.55, 1.)))
+                        }
+                    }
                     Travel::Open if original.is_some() => (interpolate(0.), interpolate(1.), None),
                     Travel::Open => (picker(0.), picker(1.), Some((0., 1.))),
                     Travel::Return(t) if original.is_some() => (interpolate(t), interpolate(0.), None),
@@ -449,6 +460,17 @@ impl Thumbs {
     /// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
         self.present(list, radius, None);
+    }
+    pub fn switcher(&mut self, list: &[(isize, Rect)], radius: f32, spring: Option<smooth_motion::Spring>) {
+        if self.shows(list) {
+            return;
+        }
+        if let Some(spring) = spring.filter(|_| self.healthy() && !self.wanted.is_empty() && !list.is_empty()) {
+            let previous = self.wanted.clone();
+            self.show_moving(list, radius, &previous, spring, Travel::Switch);
+        } else {
+            self.show(list, radius);
+        }
     }
     pub fn reflow(&mut self, list: &[(isize, Rect)]) -> bool {
         if !self.healthy() || self.wanted.len() != list.len() || !self.wanted.iter().zip(list).all(|(a, b)| a.0 == b.0) {

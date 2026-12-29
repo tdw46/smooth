@@ -265,7 +265,7 @@ fn stagger(index: usize, count: usize) -> f32 {
     }
 }
 
-fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect> {
+pub(super) fn overview_targets(frames: &[Rect], area: Rect, preferred_gap: f32) -> Vec<Rect> {
     struct Row<'a> {
         windows: &'a [usize],
         width: f32,

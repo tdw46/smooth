@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, SwitcherLayout};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -347,6 +347,7 @@ impl App {
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
             if self.switch_cursor.is_none() {
                 if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
+                    self.st.switch_anchor.get_or_insert(self.st.selected);
                     self.st.selected = i;
                     self.dirty |= topic::VIEW;
                 }
@@ -1262,7 +1263,7 @@ impl App {
                 self.volume_shown();
             }
             Key::Switch(back) => {
-                if self.st.switch.is_empty() {
+                if self.switch_all.is_empty() {
                     self.windows();
                     self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
                     self.st.switch = self.switch_all.clone();
@@ -1311,13 +1312,20 @@ impl App {
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
         if n > 0 {
+            self.st.switch_anchor = None;
             self.st.selected = (self.st.selected as isize + by).rem_euclid(n as isize) as usize;
             self.dirty |= topic::VIEW;
         }
     }
     pub fn open_switcher(&mut self) {
         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
+            self.load_switch_frames();
             self.open(What::Switcher, Some(self.here()), None);
+        }
+    }
+    fn load_switch_frames(&mut self) {
+        if self.st.cfg.general.switcher_layout == SwitcherLayout::Spatial && self.st.switch_frames.is_empty() {
+            self.st.switch_frames = wins::overview_frames();
         }
     }
     pub(crate) fn end_switch(&mut self, back: bool) {
@@ -1331,23 +1339,29 @@ impl App {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
+        self.st.switch_frames.clear();
+        self.st.switch_anchor = None;
         self.switch_all.clear();
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
         let filter = !self.st.draft(Field::Filter).is_empty();
         match k {
             VK_ESCAPE => return self.end_switch(true),
-            VK_LEFT => return self.choose(-1),
-            VK_RIGHT => return self.choose(1),
-            VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
+            VK_F6 => {
+                let styles = SwitcherLayout::ALL;
+                let index = styles.iter().position(|s| *s == self.st.cfg.general.switcher_layout).unwrap_or_default();
+                self.st.switch_anchor = None;
+                self.set(|c| c.general.switcher_layout = styles[(index + 1) % styles.len()]);
+                self.load_switch_frames();
+                if self.waiting(Tick::Switcher) {
+                    self.later(Tick::Switcher, 0);
+                }
+                return;
+            }
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => return self.go_switcher(k),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
-                    self.st.wins.retain(|x| x.hwnd != h);
-                    self.st.switch.retain(|x| *x != h);
-                    self.switch_all.retain(|x| *x != h);
-                    self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                    self.dirty |= topic::ALL;
+                    self.request_close(h);
                 }
                 return;
             }
@@ -1370,18 +1384,34 @@ impl App {
         self.filter_switcher();
     }
     /// One row up or down.
-    fn go_switcher(&mut self, dy: f32) {
-        let Some((n, slot)) = self.front() else { return };
+    fn go_switcher(&mut self, key: VIRTUAL_KEY) {
+        let step = if matches!(key, VK_LEFT | VK_UP) { -1 } else { 1 };
+        let vertical = matches!(key, VK_UP | VK_DOWN);
+        let style = self.st.cfg.general.switcher_layout;
+        if !(style == SwitcherLayout::Spatial || (style == SwitcherLayout::Grid && vertical)) {
+            return self.choose(step);
+        }
+        let Some((n, slot)) = self.front() else { return self.choose(step) };
         let Some(s) = self.screens[n].surface(slot) else { return };
-        let mut cards = s.page.out.spots.iter().filter(|s| matches!(s.act, Act::Window(_)));
-        let Some(here) = cards.clone().nth(self.st.selected).map(|s| s.r) else { return };
-        let best = cards.by_ref().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
-            let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
-            d(&a.1.r).total_cmp(&d(&b.1.r))
+        let Some(&selected) = self.st.switch.get(self.st.selected) else { return };
+        let cards = s.page.out.spots.iter().filter_map(|s| match s.act {
+            Act::Window(h) => Some((h, s.r)),
+            _ => None,
         });
-        if let Some((i, _)) = best {
+        let Some((_, here)) = cards.clone().find(|v| v.0 == selected) else { return self.choose(step) };
+        let score = |r: Rect| {
+            let (dx, dy) = (r.cx() - here.cx(), r.cy() - here.cy());
+            let (along, across) = if vertical { (dy, dx) } else { (dx, dy) };
+            let distance = along * step as f32;
+            (distance > 1. && distance > across.abs() * 0.4).then_some(distance + across.abs() * 1.7)
+        };
+        let best = cards.filter_map(|(h, r)| Some((h, score(r)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some(i) = best.and_then(|(h, _)| self.st.switch.iter().position(|x| *x == h)) {
+            self.st.switch_anchor = None;
             self.st.selected = i;
             self.dirty |= topic::VIEW;
+        } else {
+            self.choose(step);
         }
     }
     fn filter_switcher(&mut self) {
@@ -1394,6 +1424,7 @@ impl App {
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
+        self.st.switch_anchor = None;
         self.st.selected = 0;
         self.dirty |= topic::VIEW | topic::EDIT;
         if self.waiting(Tick::Switcher) {
