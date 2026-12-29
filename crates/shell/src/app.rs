@@ -1072,7 +1072,7 @@ impl App {
                     }
                     None => st.cover = None,
                 }
-                st.music.scrub = None;
+                st.music.observe_track(t.as_ref());
                 st.music.update(t.as_ref().and_then(crate::lyrics::Song::from));
                 st.track = t;
                 self.dirty |= topic::MEDIA;
