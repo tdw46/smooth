@@ -6,6 +6,7 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| [Alt+Tab layouts](REFRACT-PLAN.md#alttab-layouts) | feature/switcher-search on aefb397 for the existing switcher springs, glass and close handling | Cycle all six with F6, filter, check reduced motion and native handoff |
 | [Reversible app motion](REFRACT-PLAN.md#reversible-app-motion) | feature/app-transitions on d7ef797 with dock handoff and genie effects | Reverse a spring mid-flight and cancel a close at a save prompt |
 | Glass handoff | feature/mission-glass-handoff on feature/adaptive-drag | Rustyfiles keeps its last glass frame while SmoothMissionBackdrop is set on SmoothShellHost, through the return on every display. |
 | Dock handoff | feature/dock-native-handoff on the combined fork after feature/dock-window-springs | Keep a single spring during a dock minimize and restore |
