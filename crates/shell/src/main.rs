@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod app_motion;
 mod arrange;
 mod clips;
 mod desktops;

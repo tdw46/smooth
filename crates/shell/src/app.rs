@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     DesktopFlight,
+    AppMotion,
     DesktopDrop,
     RetireOverview,
     Second,
@@ -230,6 +231,7 @@ pub struct App {
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
+    pub(crate) responses: Vec<crate::app_motion::Pending>,
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
@@ -342,6 +344,7 @@ impl App {
             failed: 0,
             tray_click: None,
             starting: vec![],
+            responses: vec![],
             switch_all: vec![],
             pasting: None,
             flight: None,
@@ -706,6 +709,7 @@ impl App {
                 }
             }
             Tick::Hop => self.hop(),
+            Tick::AppMotion => self.motion_responses(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
                 self.apps_at = None;
@@ -1585,6 +1589,7 @@ impl App {
                 self.end_switch(true);
             }
         }
+        self.motion_responses();
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {

@@ -6,6 +6,7 @@ The installed evaluation build comes from **main**. Keep feature branches small 
 
 | Branch | What to review | Check |
 | --- | --- | --- |
+| [Reversible app motion](REFRACT-PLAN.md#reversible-app-motion) | feature/app-transitions on d7ef797 with dock handoff and genie effects | Reverse a spring mid-flight and cancel a close at a save prompt |
 | Glass handoff | feature/mission-glass-handoff on feature/adaptive-drag | Rustyfiles keeps its last glass frame while SmoothMissionBackdrop is set on SmoothShellHost, through the return on every display. |
 | Dock handoff | feature/dock-native-handoff on the combined fork after feature/dock-window-springs | Keep a single spring during a dock minimize and restore |
 | Portrait snapping | feature/portrait-snap on feature/dock-native-handoff | Test corners, top and bottom halves on a secondary display without a dock |

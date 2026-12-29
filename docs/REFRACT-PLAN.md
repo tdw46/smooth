@@ -26,7 +26,7 @@ Drag windows directly. Settings → Bar → Window management contains the switc
 - [x] **C · On-demand tiling.** Preview placement during Alt-drag or apply once from Quick settings. No background reflow or separate enable switch.
 - [x] **D · Additional states.** Restore eligible maximized peers on demand and put them back on cancellation. Physical disconnect testing remains below.
 - [x] **E · Workspace recall.** Use the existing spring and reduced motion preference to restore Saved Spaces. Verify final placements against native bounds.
-- [ ] **App transitions.** Explore icon-origin launch, minimize, restore and closing visuals where the app supports them. See Reversible app motion below.
+- [x] **App transitions.** [Reversible dock motion and safe icon feedback](#reversible-app-motion).
 
 **Verification.** Run `cargo +1.98.1 test --locked --profile fast -p smooth-shell native_open_close_and_drag -- --ignored --nocapture` for two cross-process fixtures. Run the same command with `real_window_glides_to_a_zone` for compositor and placement checks, including maximized and minimized preview destinations. Render `--render layouts` and `--render layouts-portrait` for the selector. Test title bar input separately on a temporary foreground window. Never move personal windows during verification.
 
@@ -81,7 +81,8 @@ On Windows 11 build 26300.10253 the combined build passed the native spread, des
 - [x] [Mission Control and native desktop synchronization](NATIVE-DESKTOP-OVERVIEW.md) — native change events, rename conflict checks and reconnect logic. See its separate release checks.
 - [x] [Saved Spaces](#saved-spaces) — nine named slots with explicit destinations, local storage and spring recall.
 - [x] [Resume previous session](#resume-previous-session) — opt-in local snapshots and explicit restore.
-- [ ] **Next milestone** — Reversible app motion. Extend dock minimize and restore to support interruption, launch and safe close feedback.
+- [x] [Reversible app motion](#reversible-app-motion) — interruptible dock springs and icon feedback for confirmed launches and closes.
+- [ ] **Next milestone** — Switcher. Offer six layouts with shared selection, navigation and a native Alt+Tab option.
 
 ### Saved Spaces
 
@@ -102,6 +103,14 @@ The local file `previous-session.json` holds the sign-in time plus current and p
 Recall uses the Saved Spaces coordinator. It reuses unambiguous windows, tries unique installed shortcuts sequentially and waits up to six seconds for each newly launched window. A maximized layout uses the work area. Incompatible windows, ambiguous matches and missing displays can yield partial results. Review the counts in Saved Spaces. No virtual desktops are created or switched.
 
 **Verification** · Feature commit `a2711e7` on `feature/session-resume` builds on evaluation main `dd540b0`. The workspace suite, formatting, strict Clippy, a real Windows sign-in time read and the native two-window geometry fixture passed. Isolated snapshots simulated sign-in changes, dismissal, same-session restart, invalid data, forgetting and cleanup. A full sign-out and real application relaunch remain untested. Render the demo with `--render pill-session prompt.png`, `--render settings-spaces settings.png session` or `--render mission overview.png spaces=open session`. Screenshots are delivered in chat. The evaluation install retains the prior executable as `smooth-before-B871C87A62C3.exe`. Disable the feature before rolling back to clear its data.
+
+### Reversible app motion
+
+Click a single-window app in the dock again during minimize or restore to turn the genie effect around. The same live preview follows the return path from its current position and bend. Windows receives the restore at the end if focus and window identity still match. Multi-window apps keep their existing cycling controls.
+
+When a dock launch produces one identifiable new window on the same display, its icon springs toward that window. For a regular close requested through Smooth, the icon travels back only after the window is gone. A prompt, disabled owner, timeout or uncertain match cancels the cue. The app owns its save dialog and native open and close behavior. Smooth never ends a process for an animation. Reduced motion skips these effects.
+
+**Verification** · Feature commit `4cbdd51` on `feature/app-transitions` depends on the dock and shell integrations in evaluation main `d7ef797`. Formatting, strict Clippy, the workspace suite and three native compositor checks passed. Run `cargo test -p smooth-shell native_dock_reversal -- --ignored` in a signed-in Windows session. The fixture disables a disposable owner to simulate a save prompt and closes it normally afterward. A real unsaved document remains untested. Render sample frames with `--render dock-launch launch.png elapsed=75` and `--render dock-close close.png elapsed=86`. The prior evaluation binary is `smooth-before-23890566B89E.exe`.
 
 ### Review order
 
